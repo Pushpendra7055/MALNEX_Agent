@@ -155,6 +155,11 @@ Supports PE (native and .NET), scripts, LNK, MSI, PDF, Office documents, archive
 - Emulation (Speakeasy, Unicorn) and `mal_unpack` are **off**, never installed by the setup, and run only on a VM that
   passes an isolation check, after the analyst confirms for that sample.
 
+## Sister project
+
+**[IDA AI Malware Analyst](https://github.com/Pushpendra7055/IDA_AI_Malware_Analyst)** is the interactive side: a native IDA Pro
+panel with the same local-first engine, token-free verdicts and evidence-checked AI, one click away while you reverse.
+
 ## Third-party software
 
 `bin\ildecomp` contains ILSpy's ICSharpCode.Decompiler (MIT). Everything else is downloaded from its maker by the setup;
