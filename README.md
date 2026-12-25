@@ -32,6 +32,18 @@ VERDICT: MALWARE (92/100) | loader / crypter - confidence 90%
 ```
 <sub>Example output. Every result lands in <code>cases\&lt;sha256&gt;\</code>.</sub>
 
+> ### 🧬 Analyse once, catch the whole family
+> Every analysis ends in a verified rule and stored fingerprints that keep catching the family's **polymorphic** and
+> **metamorphic** variants:
+> - **Polymorphic** crypters change only the outer layer. MALNEX peels every layer and rescans all rules on each one, so a
+>   re-encrypted or re-packed copy still matches.
+> - **Metamorphic** rewrites break exact bytes. Function fingerprints survive swapped registers, reordered blocks and junk
+>   code, and rules are built from invariants: constants, crypto tables, decoded strings and structure.
+> - Promote the rule to a family pack and the next variant is named on the first triage.
+>
+> On top of your own rules, setup pulls the **latest** Malpedia, YARA-Forge and Yara_Repo rules, so known families are
+> named from day one.
+
 ## Why MALNEX
 
 | | |
@@ -42,6 +54,7 @@ VERDICT: MALWARE (92/100) | loader / crypter - confidence 90%
 | 🧅 **Peels layers** | Carves, decompresses, decodes and decrypts layer after layer. Every layer is rescanned, and embedded files become their own child cases. |
 | 🧬 **Ready for shape-shifters** | Overlay-free hashes plus function fingerprints that survive swapped registers, reordered blocks and junk code, for polymorphic and metamorphic samples. |
 | 🎯 **Rules you can trust** | YARA rules are built from the sample and accepted only after they hit the known samples and miss a clean corpus. |
+| 📡 **Always the latest rules** | Setup downloads the newest **Malpedia** rules (about 1,860 Windows families), the latest **YARA-Forge** core package and **Yara_Repo**. `malnex rules update` refreshes all three; every rule is compiled and checked against clean System32 files first. |
 | 📦 **Portable** | One `setup.bat`, no admin rights and nothing installed system-wide. Pinned, hash-checked downloads, plus an offline mode for air-gapped VMs. |
 
 ## How it works
@@ -97,7 +110,7 @@ malnex triage C:\samples\file.bin
 ```
 
 `setup.bat` uses what the PC already has and downloads the rest into the project folder: Python if needed, the Python
-packages, YARA and its rules, Ghidra, a JDK, the .NET runtime and 7-Zip. That's up to 800 MB to download and about 2 GB on disk. At
+packages, YARA and the latest rules (Malpedia, YARA-Forge, Yara_Repo), Ghidra, a JDK, the .NET runtime and 7-Zip. That's up to 800 MB to download and about 2 GB on disk. At
 the end it checks every tool and triages one clean Windows file.
 
 <details>
@@ -107,7 +120,8 @@ the end it checks every tool and triages one clean Windows file.
 |---|---|
 | `--local` | ignore tools installed on the PC; put everything in `runtime\` |
 | `--skip ghidra dotnet ...` | leave parts out (without Ghidra, native PE files cannot be triaged) |
-| `--update-rules` | get the newest YARA rules |
+| `--update-rules` | get the latest YARA rules again (same as `malnex rules update`) |
+| `--no-fp-check` | skip the System32/SysWOW64 check of the downloaded rules (faster) |
 | `--rules <folder>`, `--yara`, `--ghidra-dir`, `--java-home` | use your own copy (saved in `config\pipeline.json`) |
 | `--download-only <folder>`, then `--offline <folder>` | a PC without internet, such as an isolated VM |
 | `--mcp-dir <folder>` | write the Ghidra MCP entry for Claude Code, Codex CLI and Gemini CLI (optional) |
@@ -140,6 +154,7 @@ Supports PE (native and .NET), scripts, LNK, MSI, PDF, Office documents, archive
 | `malnex triage <file> ...` | triage one or more files |
 | `malnex batch <folder> --recursive` | many files, one isolated process each |
 | `malnex yara` | build, refine, verify and promote rules; coverage matrix |
+| `malnex rules update` | the latest Malpedia, YARA-Forge and Yara_Repo rules (new rules every week) |
 | `malnex recipe` | run a decryption recipe; annotate the Ghidra project |
 | `malnex fingerprint` | match and store function fingerprints |
 | `malnex ai` | evidence-checked verdicts and AI sign-in (`providers`, `login`, `logout`, `test`) |
@@ -163,7 +178,16 @@ panel with the same local-first engine, token-free verdicts and evidence-checked
 ## Third-party software
 
 `bin\ildecomp` contains ILSpy's ICSharpCode.Decompiler (MIT). Everything else is downloaded from its maker by the setup;
-versions, addresses and licences are in `engine\install\components.json`. YARA rules come from
-[Pushpendra7055/Yara_Repo](https://github.com/Pushpendra7055/Yara_Repo).
+versions, addresses and licences are in `engine\install\components.json`.
+
+**YARA rules.** No rule files are in this repository: the setup downloads the latest ones on your PC from their publishers,
+and each keeps its own licence.
+- [Malpedia](https://malpedia.caad.fkie.fraunhofer.de/) by Fraunhofer FKIE, and the rule authors. Each rule's licence is in its
+  meta (mostly DRL 1.1); Malpedia site content is CC BY-NC-SA 3.0.
+- [YARA-Forge](https://github.com/YARAHQ/yara-forge) by YARA HQ, and the authors of every rule set it packages. Each set keeps
+  its licence notice in the file, and each rule its `license_url`.
+- [Yara_Repo](https://github.com/Pushpendra7055/Yara_Repo) by Pushpendra Bharala (MIT).
+
+[YARA](https://github.com/VirusTotal/yara) by VirusTotal (BSD-3-Clause) compiles and runs every rule.
 
 <p align="center"><img src="docs/assets/logo.svg" width="72" alt="MALNEX logo"><br><sub><b>MALNEX_Agent</b> · Investigate. Reverse. Understand.</sub></p>

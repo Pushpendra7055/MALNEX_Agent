@@ -39,6 +39,16 @@
   "rules": {
     "version": "Yara_rules", "mb": 2, "file": "yara_rules.zip", "licence": "MIT; Malpedia rules carry their own licence",
     "url": "https://github.com/Pushpendra7055/Yara_Repo/archive/refs/tags/Yara_rules.zip",
-    "note": "No fixed hash, because the tag moves when the rules are updated. Only .yar text is taken, never the exe, and every file must compile."
+    "note": "No fixed hash, because the tag moves when the rules are updated. Only .yar text is taken, never the exe, and every file must compile. Its malpedia_win.yar is used only when Malpedia cannot be reached."
+  },
+  "malpedia": {
+    "version": "latest", "mb": 4, "file": "malpedia_tlp_white.zip", "licence": "rules: their own licence (mostly DRL 1.1); site CC BY-NC-SA 3.0",
+    "url": "https://malpedia.caad.fkie.fraunhofer.de/api/get/yara/tlp_white/zip",
+    "note": "Always the current Malpedia TLP:WHITE pack, so no fixed hash. Windows rules (win.*) only; each rule file must compile, and rules that hit System32/SysWOW64 are disabled."
+  },
+  "yara_forge": {
+    "version": "latest", "mb": 2, "file": "yara-forge-rules-core.zip", "licence": "each rule set keeps its own licence (in the file); YARA-Forge GPL-3.0",
+    "url": "https://github.com/YARAHQ/yara-forge/releases/latest/download/yara-forge-rules-core.zip",
+    "note": "Always the latest YARA-Forge release (weekly), so no fixed hash. Malpedia's and non-Windows rules are left out; each rule must compile, and rules that hit System32/SysWOW64 are disabled."
   }
 }

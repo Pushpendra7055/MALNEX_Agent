@@ -83,9 +83,18 @@ def check(doctor: Doctor) -> Dict[str, Any]:
                 except (OSError, subprocess.SubprocessError) as exc:
                     broken.append("{0} ({1})".format(path.name, str(exc)[:80]))
             general = len(files) - len(family)
-            doctor.add(WARN if broken or not general else OK, "YARA rules", "{0} rule files + {1} family packs{2}{3}".format(
-                general, len(family), "" if general else ": no general rules, run setup.bat --update-rules",
-                "; do not compile: " + ", ".join(broken) if broken else ""))
+            names = {path.name.lower() for path in files}
+            missing = [label for label, name in (("Malpedia", "malpedia_win.yar"), ("YARA-Forge", "yaraforge_core.yar"))
+                       if name not in names]
+            from ida_ai_malware_analyst_plugin.analysis.rule_pack import stale_note
+
+            old = stale_note(files)
+            doctor.add(WARN if broken or not general or missing or old else OK, "YARA rules",
+                       "{0} rule files + {1} family packs{2}{3}{4}{5}".format(
+                           general, len(family), "" if general else ": no general rules, run malnex rules update",
+                           "; missing: {0} (malnex rules update)".format(", ".join(missing)) if missing and general else "",
+                           "; older than a week: run malnex rules update" if old else "",
+                           "; do not compile: " + ", ".join(broken) if broken else ""))
         else:
             doctor.add(FAIL, "YARA", "not found: " + toolpaths.SETUP_HINT)
         if tools["seven_zip"]:

@@ -104,9 +104,10 @@ def fetch(name: str, folder: Path, offline: Optional[Path], part: str) -> Path:
         return path
     folder.mkdir(parents=True, exist_ok=True)
     path, partial = folder / spec["file"], folder / (spec["file"] + ".part")
-    if name != "rules" and path.is_file() and digest_ok(path, spec):
+    moving = "sha256" not in spec and "sha512" not in spec and "sha512_base64" not in spec   # rule packs: always fresh
+    if not moving and path.is_file() and digest_ok(path, spec):
         return path
-    if name == "rules" and partial.exists():
+    if moving and partial.exists():
         partial.unlink()
     say(part, "downloading {0} {1} ({2} MB)".format(name, spec["version"], spec["mb"]))
     last: Optional[Exception] = None
@@ -269,20 +270,54 @@ def _rule_names(text: str) -> List[str]:
     return re.findall(r"(?m)^\s*(?:private\s+|global\s+)*rule\s+(\w+)", text)
 
 
+MALPEDIA_PACK = "malpedia_win.yar"
+FORGE_PACK = "yaraforge_core.yar"
+
+
+def _latest_packs(options: argparse.Namespace, yara: str) -> Dict[str, str]:
+    """The latest Malpedia and YARA-Forge packs into ``rules\\`` (vendored ``rule_update``). ``{pack: summary}``;
+    a pack that could not be fetched is missing from the result and its old file stays."""
+    from ida_ai_malware_analyst_plugin.core import rule_update
+
+    fp_dirs = () if options.no_fp_check else rule_update.default_fp_dirs()
+    done: Dict[str, str] = {}
+    RULES.mkdir(exist_ok=True)
+    for name, pack in (("malpedia", MALPEDIA_PACK), ("yara_forge", FORGE_PACK)):
+        try:
+            archive = fetch(name, options.downloads, options.offline, "rules")
+            say("rules", "building {0} (each rule compiled{1})".format(
+                pack, "" if not fp_dirs else ", then checked against System32/SysWOW64: a few minutes"))
+            if name == "malpedia":
+                summary = rule_update.update_rule_pack(RULES, Path(yara), str(archive), fp_dirs).summary().splitlines()[0]
+            else:
+                summary = rule_update.update_yaraforge(RULES, Path(yara), str(archive), fp_dirs)
+            done[pack] = summary
+            say("rules", summary)
+        except (SetupError, RuntimeError, OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
+            say("rules", "{0} not updated ({1}); the previous file, if any, stays".format(pack, exc))
+    return done
+
+
 def install_rules(options: argparse.Namespace, yara: str = "") -> str:
-    """The .yar files of the rule release into ``rules\\``. Each must compile; a locally changed file is backed up first."""
+    """Rules into ``rules\\``: the latest Malpedia and YARA-Forge packs, then the Yara_Repo files. Each must compile;
+    a locally changed Yara_Repo file is backed up first."""
     yara = yara or toolpaths.find("yara", options.settings.get("yara") or options.recorded.get("yara"))
     if not yara:
         raise SetupError("YARA is needed to check the rules")
     record_path = RULES / RULES_RECORD
     record = json.loads(record_path.read_text(encoding="utf-8")) if record_path.is_file() else {}
-    present = record.get("files") and all((RULES / name).is_file() for name in record["files"])
+    present = record.get("files") and all((RULES / name).is_file() for name in record["files"]) \
+        and all((RULES / pack).is_file() for pack in (MALPEDIA_PACK, FORGE_PACK))
     if present and not options.update_rules and record.get("url") == COMPONENTS["rules"]["url"]:
-        return "{0} files already there ({1}); newer rules: setup.bat --update-rules".format(len(record["files"]), record.get("date"))
+        return "{0} files already there ({1}); latest rules: malnex rules update".format(
+            len(record["files"]) + 2, record.get("date"))
+    packs = _latest_packs(options, yara)
     archive = fetch("rules", options.downloads, options.offline, "rules")
     work = RUNTIME / "rules.new"
     remove(work)
-    unzip(archive, work, 1, lambda name: "/" not in name and name.lower().endswith((".yar", ".yara")))
+    skip = {MALPEDIA_PACK} if MALPEDIA_PACK in packs else set()      # Malpedia itself is fresher than the repo copy
+    unzip(archive, work, 1, lambda name: "/" not in name and name.lower().endswith((".yar", ".yara"))
+          and name.lower() not in skip)
     (work / "probe.bin").write_bytes(b"MZ" + b"\0" * 62)
     kept: Dict[str, str] = {}
     rejected: Dict[str, str] = {}
@@ -322,16 +357,22 @@ def install_rules(options: argparse.Namespace, yara: str = "") -> str:
             os.replace(str(target) + ".new", target)
         for name, digest in (record.get("files") or {}).items():       # gone from the release, unchanged here
             old = RULES / name
-            if name not in kept and old.is_file() and hashlib.sha256(old.read_bytes()).hexdigest() == digest:
+            if name not in kept and name not in skip and old.is_file() and hashlib.sha256(old.read_bytes()).hexdigest() == digest:
                 old.unlink()
         record_path.write_text(json.dumps({"url": COMPONENTS["rules"]["url"], "date": time.strftime("%Y-%m-%d"),
                                            "archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
-                                           "files": kept, "left_out": rejected}, indent=2), encoding="utf-8")
+                                           "files": kept, "left_out": rejected,
+                                           "packs": {pack: {"url": COMPONENTS[key]["url"], "date": time.strftime("%Y-%m-%d"),
+                                                            "summary": packs[pack]}
+                                                     for key, pack in (("malpedia", MALPEDIA_PACK), ("yara_forge", FORGE_PACK))
+                                                     if pack in packs}}, indent=2), encoding="utf-8")
     finally:
         remove(work)
     for name, why in rejected.items():
         say("rules", "left out {0}: {1}".format(name, why))
-    return "{0} files in {1}".format(len(kept), RULES)
+    return "{0} files in {1} (Malpedia: {2}, YARA-Forge: {3}, Yara_Repo: {4})".format(
+        len(kept) + len(packs), RULES, "latest" if MALPEDIA_PACK in packs else "not updated",
+        "latest" if FORGE_PACK in packs else "not updated", len(kept))
 
 
 # --- settings, offline bundle ------------------------------------------------------------------------------------------
@@ -391,7 +432,11 @@ def options_of(arguments: Optional[List[str]] = None) -> argparse.Namespace:
                                      "download the rest (up to 800 MB; about 2 GB on disk).")
     parser.add_argument("--local", action="store_true", help="ignore tools installed on this PC: put everything in runtime\\")
     parser.add_argument("--skip", nargs="+", default=[], choices=PARTS, help="parts to leave out")
-    parser.add_argument("--update-rules", action="store_true", help="download the YARA rules again")
+    parser.add_argument("--update-rules", action="store_true",
+                        help="download the latest YARA rules again (Malpedia, YARA-Forge, Yara_Repo)")
+    parser.add_argument("--rules-only", action="store_true", help="only update the YARA rules (used by: malnex rules update)")
+    parser.add_argument("--no-fp-check", action="store_true",
+                        help="skip the System32/SysWOW64 check of the Malpedia and YARA-Forge rules (faster, more false positives)")
     parser.add_argument("--download-only", metavar="FOLDER", help="only download, for a PC without internet")
     parser.add_argument("--offline", metavar="FOLDER", type=Path, help="install from a --download-only folder")
     parser.add_argument("--keep-downloads", action="store_true", help="keep runtime\\downloads")
@@ -428,6 +473,19 @@ def main() -> int:
     except SetupError as exc:
         print("ERROR: {0}".format(exc))
         return 1
+    if options.rules_only:
+        options.update_rules = True
+        RUNTIME.mkdir(exist_ok=True)
+        print("{0}: updating the YARA rules (latest Malpedia, YARA-Forge and Yara_Repo) in {1}\n".format(NAME, RULES))
+        try:
+            say("rules", "ok: " + install_rules(options))
+        except (SetupError, OSError, subprocess.SubprocessError, ValueError, zipfile.BadZipFile) as exc:
+            say("rules", "FAILED: {0}".format(exc))
+            return 1
+        finally:
+            if not options.keep_downloads:
+                remove(options.downloads)
+        return 0
     print("{0} - {1}\nSetup in {2}\n".format(NAME, TAGLINE, ROOT))
     if len(str(ROOT)) > MAX_ROOT_LENGTH:
         print("NOTE: this folder's path is long ({0} characters); a short one such as C:\\malnex is safer for Ghidra.\n".format(len(str(ROOT))))
