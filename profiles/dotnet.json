@@ -1,0 +1,52 @@
+{
+  "toolchain": "dotnet",
+  "name": ".NET",
+  "language": ".NET",
+  "detect": [
+    {
+      "source": "flag",
+      "pattern": "is_dotnet",
+      "weight": 6,
+      "evidence": "CLR header"
+    },
+    {
+      "source": "import_dll",
+      "pattern": "^mscoree$",
+      "weight": 5,
+      "evidence": "imports mscoree.dll"
+    },
+    {
+      "source": "facts",
+      "pattern": "dotnet",
+      "weight": 5,
+      "evidence": ".NET route ran on this file"
+    }
+  ],
+  "library_id": {
+    "source": "framework namespaces from the metadata",
+    "regex": "^(System|Microsoft|Mono|Newtonsoft|Costura|Internal)\\."
+  },
+  "author_start": {
+    "entry": "_CorExeMain / _CorDllMain",
+    "follow": [
+      "<Module>..cctor",
+      "Main"
+    ],
+    "how": "Entry point token in the CLR header (ILSpy shows it). Read <Module>..cctor first: obfuscators and packers start there."
+  },
+  "noise": {
+    "functions": [
+      "^(System|Microsoft)\\.",
+      "\\.(InitializeComponent|Dispose)$"
+    ],
+    "strings": [
+      "^System\\.",
+      "PublicKeyToken=",
+      "\\.resources$"
+    ],
+    "notes": [
+      "ReadyToRun and mixed-mode files also have native code.",
+      "NativeAOT output has no CLR header: it looks like a large native C++ file."
+    ]
+  }
+}

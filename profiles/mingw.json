@@ -1,0 +1,65 @@
+{
+  "toolchain": "mingw",
+  "name": "MinGW/GCC",
+  "language": "C/C++",
+  "detect": [
+    {
+      "source": "function",
+      "pattern": "^_*(__mingw_|__tmainCRTStartup|_pei386_runtime_relocator|__gcc_register_frame|__main$|___chkstk_ms)",
+      "weight": 4,
+      "evidence": "MinGW runtime function names"
+    },
+    {
+      "source": "data",
+      "pattern": "GCC: (",
+      "weight": 3,
+      "evidence": "GCC version string"
+    },
+    {
+      "source": "data",
+      "pattern": "Mingw-w64 runtime failure",
+      "weight": 4,
+      "evidence": "MinGW-w64 runtime message"
+    },
+    {
+      "source": "import_dll",
+      "pattern": "^(libgcc_s_.*|libstdc\\+\\+-6|libwinpthread-1)$",
+      "weight": 4,
+      "evidence": "links a GCC runtime DLL"
+    },
+    {
+      "source": "section",
+      "pattern": "^(\\.CRT|\\.eh_fram|/\\d+)$",
+      "weight": 1,
+      "evidence": "GCC-style section"
+    }
+  ],
+  "library_id": {
+    "source": "Ghidra FID plus the name regex",
+    "regex": "^_*(__mingw_|__gcc_|_Unwind_|__gxx_|__cxa_|pthread_|_pei386_|std::|__gnu_cxx::|_ZNSt|_ZNKSt|_ZN9__gnu_cxx)"
+  },
+  "author_start": {
+    "entry": "mainCRTStartup / WinMainCRTStartup",
+    "follow": [
+      "__tmainCRTStartup",
+      "main",
+      "WinMain"
+    ],
+    "how": "__tmainCRTStartup calls __main (global constructors) and then main; check the constructor list for author code too."
+  },
+  "noise": {
+    "functions": [
+      "^_*(__mingw_|__gdtoa|__d2b|_fpreset|__dyn_tls)"
+    ],
+    "strings": [
+      "^Mingw-w64 runtime failure",
+      "^\\s*VirtualProtect failed with code",
+      "^libgcj-",
+      "^GCC: \\("
+    ],
+    "notes": [
+      "VirtualProtect in _pei386_runtime_relocator is normal: not self-modifying code.",
+      "TLS callbacks __dyn_tls_init and __dyn_tls_dtor are normal."
+    ]
+  }
+}

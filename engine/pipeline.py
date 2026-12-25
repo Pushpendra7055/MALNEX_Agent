@@ -1,0 +1,412 @@
+"""malnex pipeline: L0 intake, L1 signatures, L1b layer peel, family packs, L2 Ghidra / IL overview, L3 local verdict,
+child cases, draft YARA rule, final verdict, report. The AI (L4) runs only when ``ai.enabled`` is true and a trigger holds.
+
+Writes cases\\<sha256>\\{sample.bin, facts.json, overview.json, verdict.json, triage.md, layers.json, layers\\}.
+The sample is only read; nothing from it is executed.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import enum
+import json
+import shutil
+import stat
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from engine import ROOT, __version__
+from engine.config import load_config
+from engine.ghidra import runner
+from engine.intake import pe_extras
+from engine.intake.hashing import file_hashes
+from engine.signatures import yara_scan
+from ida_ai_malware_analyst_plugin.analysis.binary_triage import verdict_to_dict
+
+
+def _jsonable(value: Any) -> Any:
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {field.name: _jsonable(getattr(value, field.name)) for field in dataclasses.fields(value)}
+    if isinstance(value, enum.Enum):
+        return value.value
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_jsonable(v) for v in value]
+    if isinstance(value, bytes):
+        return value.hex()
+    if isinstance(value, Path):
+        return str(value)
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
+def _write(path: Path, data: Any) -> None:
+    path.write_text(json.dumps(_jsonable(data), indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def prepare_case(sample: Path, cases_dir: Optional[Path] = None) -> Path:
+    """Copy the sample into cases\\<sha256>\\sample.bin (read-only); the original is never touched."""
+    digest = file_hashes(sample)["sha256"]
+    case = (cases_dir or ROOT / "cases") / digest
+    case.mkdir(parents=True, exist_ok=True)
+    copy = case / "sample.bin"
+    if not copy.is_file():
+        shutil.copyfile(sample, copy)
+        copy.chmod(stat.S_IREAD)
+    return case
+
+
+def _original(sample: Path, case: Path) -> str:
+    """Where the sample came from; a re-run on the case's own copy keeps the recorded origin."""
+    if Path(sample).resolve() == (case / "sample.bin").resolve():
+        try:
+            return str(json.loads((case / "facts.json").read_text(encoding="utf-8"))["original_path"])
+        except (OSError, ValueError, KeyError):
+            pass
+    return str(sample)
+
+
+def _build_rule(config: Dict[str, Any], triage: Any, copy: Path, case: Path, dotnet_step: Any, unpack: Any,
+                verdict: Dict[str, Any]) -> Dict[str, Any]:
+    """Draft YARA rule for a MALWARE verdict that no family-pack rule covers yet. Never blocks the pipeline."""
+    from engine.yara import builder
+
+    if verdict["classification"] != "MALWARE":
+        return {"status": "skipped", "verification": "verdict is not MALWARE"}
+    if not config.get("yara", {}).get("auto_build", True):
+        return {"status": "skipped", "verification": "yara.auto_build is off"}
+    own = [hit.rule for hit in tuple(triage.outcome.rule_scan.hits) + tuple(unpack.rule_hits) if hit.user]
+    if own:
+        return {"status": "covered", "rule": own[0], "verification": "already covered by a family-pack rule"}
+    try:
+        local = dataclasses.replace(triage.outcome.verdict, **{
+            key: verdict[key] for key in ("classification", "subtype", "confidence")})
+        triage.outcome = dataclasses.replace(triage.outcome, verdict=local)
+        inputs = builder.gather(config, triage, copy, case.name[:12], dotnet_step.assessment if dotnet_step else None)
+        result, _used = builder.generate(config, inputs, copy)
+        return builder.write_case(case, result)
+    except Exception as exc:
+        return {"status": "error", "verification": "{0}: {1}".format(type(exc).__name__, str(exc)[:200])}
+
+
+def _family(config: Dict[str, Any], copy: Path, case: Path, hashes: Dict[str, Any], rules: Any, layers: Dict[str, Any],
+            fingerprints: Sequence[Any] = ()) -> Dict[str, Any]:
+    empty = {"family": "", "kind": "", "confidence": "", "notes": [], "config": {}, "payloads": []}
+    if not config.get("families", {}).get("enabled", True):
+        return empty
+    from engine.families import router
+
+    try:
+        return router.run(config, copy, case, hashes, rules.hits, layers, fingerprint_matches=fingerprints)
+    except Exception as exc:  # a pack never blocks the rest of the pipeline
+        return dict(empty, notes=["family router failed: {0}".format(str(exc)[:200])])
+
+
+def _apply_family(verdict: Dict[str, Any], family: Dict[str, Any]) -> Dict[str, Any]:
+    """Record the pack result. A family whose static extractor succeeded may raise the verdict, never lower it."""
+    from engine.families import router
+
+    verdict["family_pack"] = family
+    if not family.get("family"):
+        return verdict
+    verdict["family_config"] = family.get("config") or {}
+    verdict["final_payloads"] = list(verdict.get("final_payloads") or []) + [
+        dict(item, layer="family") for item in family.get("payloads") or []]
+    known = {(item.get("kind"), item.get("value")) for item in verdict.get("hidden_indicators") or []}
+    verdict["hidden_indicators"] = list(verdict.get("hidden_indicators") or []) + [
+        {"kind": item["type"], "value": item["value"], "layer": "family config"} for item in router.indicators(family)
+        if (item["type"], item["value"]) not in known]
+    if family.get("confidence") != "confirmed" or family.get("kind") != "family" or verdict["classification"] == "MALWARE":
+        return verdict
+    before = "{0} {1}%".format(verdict["classification"], verdict["confidence"])
+    subtype = "Known malware family - {0}".format(family["family"])
+    verdict.update({
+        "classification": "MALWARE", "subtype": subtype, "confidence": max(85, int(verdict["confidence"] or 0)),
+        "score": max(80, int(verdict["score"] or 0)), "band": "malicious", "band_label": "Malicious",
+        "evidence": ["[+40] family pack {0}: its static extractor recovered the configuration".format(family["family"])]
+        + list(verdict.get("evidence") or []),
+        "notes": list(verdict.get("notes") or []) + ["raised from {0} by the family pack".format(before)]})
+    verdict["headline"] = "VERDICT: Malicious ({0}/100) | MALWARE / {1} - confidence {2}%".format(
+        verdict["score"], subtype, verdict["confidence"])
+    return verdict
+
+
+def _child(path: Path, name: str, cases_dir: Optional[Path], rescan: bool, chain: Tuple[str, ...]) -> Dict[str, Any]:
+    """Pipeline result of one contained file; a case already triaged by this engine version is reused."""
+    digest = file_hashes(path)["sha256"]
+    case = (cases_dir or ROOT / "cases") / digest
+    if digest in chain:
+        return {"verdict": {}, "case": str(case), "error": "contains itself"}
+    if not rescan:
+        try:
+            recorded = json.loads((case / "verdict.json").read_text(encoding="utf-8"))
+            if recorded.get("engine") == __version__:
+                return {"verdict": recorded, "case": str(case), "reused": True}
+        except (OSError, ValueError):
+            pass
+    try:
+        return run(path, cases_dir, rescan, chain=chain, name=name)
+    except Exception as exc:
+        return {"verdict": {}, "case": str(case), "error": "{0}: {1}".format(type(exc).__name__, str(exc)[:200])}
+
+
+def _finish(config: Dict[str, Any], case: Path, verdict: Dict[str, Any], facts: Dict[str, Any], text: str,
+            chain: Tuple[str, ...]) -> Dict[str, Any]:
+    """Final class, files, the optional AI step, and the report. Shared by the PE and non-PE routes."""
+    from engine.analysis import final_verdict
+    from engine.report import writer
+
+    plain = _jsonable(facts)
+    verdict = final_verdict.finalize(dict(_jsonable(verdict), engine=__version__), plain)
+    _write(case / "facts.json", plain)
+    _write(case / "verdict.json", verdict)
+    if config.get("ai", {}).get("enabled") is True and not chain:
+        from engine.ai import session
+
+        try:
+            session.investigate(config, case)
+            verdict = final_verdict.finalize(json.loads((case / "verdict.json").read_text(encoding="utf-8")), plain)
+        except Exception as exc:  # an AI failure never loses the local verdict
+            verdict["notes"] = list(verdict.get("notes") or []) + ["AI step failed: {0}".format(str(exc)[:200])]
+        _write(case / "verdict.json", verdict)
+    lines = ["FINAL: {0} - {1}".format(verdict["final"], verdict["reason"])]
+    lines += ["  next step: " + verdict["next_step"]] if verdict.get("next_step") else []
+    lines += ["  warning: " + item for item in verdict.get("warnings") or []]
+    for item in verdict.get("children") or []:
+        lines.append("  contains {0}: {1} {2} ({3})".format(str(item.get("sha256") or item.get("name"))[:60],
+                                                           item.get("classification") or "no verdict",
+                                                           item.get("subtype", ""), item.get("via", "")))
+    if not text.startswith(str(verdict.get("headline"))) and verdict.get("headline"):
+        lines += ["", str(verdict["headline"]) + "  (after child cases / family pack / AI; the local text follows)"]
+    (case / "triage.md").write_text("\n".join(lines) + "\n\n" + text, encoding="utf-8")
+    try:
+        writer.write(case)
+    except Exception as exc:  # the report never blocks the verdict
+        (case / "logs").mkdir(exist_ok=True)
+        (case / "logs" / "report_error.log").write_text(repr(exc), encoding="utf-8")
+        verdict["report_error"] = str(exc)[:200]
+        _write(case / "verdict.json", verdict)
+    return verdict
+
+
+def _run_nonpe(config: Dict[str, Any], copy: Path, case: Path, name: str, original: str, hashes: Dict[str, Any], rules: Any,
+               peeled: Any, timings: Dict[str, float], cases_dir: Optional[Path], rescan: bool,
+               chain: Tuple[str, ...]) -> Dict[str, Any]:
+    from engine.intake import kinds, nonpe
+    from engine.unpack import children
+
+    started = time.monotonic()
+    result = nonpe.run(config, copy, case, peeled.unpack, rules, name=name)
+    timings["non_pe"] = round(time.monotonic() - started, 2)
+    verdict = result["verdict"]
+    archive = result["kind"] in kinds.ARCHIVE_KINDS       # scripts / documents inside archives are already analysed
+    wanted = [item for item in result["children"] if not archive or item["kind"] in kinds.PE_KINDS]
+    trusted = result["summary"]["signature"]["status"] == "valid"
+    records: List[Dict[str, Any]] = []
+    if wanted and not trusted and children.depth_of(chain)[1]:
+        started = time.monotonic()
+        for item in wanted[:children.MAX_CHILDREN]:
+            done = _child(Path(item["path"]), item["name"], cases_dir, rescan, chain + (case.name,))
+            record = {key: (done["verdict"] or {}).get(key) for key in (
+                "classification", "subtype", "confidence", "score", "band", "band_label")}
+            records.append(dict({key: value for key, value in record.items() if value is not None}, name=item["name"],
+                                sha256=item["sha256"], via=item["where"], case=done["case"], error=done.get("error", "")))
+        timings["children"] = round(time.monotonic() - started, 2)
+        verdict = nonpe.combine(verdict, records)
+    verdict["children"] = records
+    skipped = len(wanted) - len(records)
+    if skipped > 0:
+        verdict["notes"] = list(verdict.get("notes") or []) + ["{0} contained file(s) not triaged ({1})".format(
+            skipped, "the container has a valid signature" if trusted else "limit of {0} per file, depth {1}".format(
+                children.MAX_CHILDREN, children.MAX_DEPTH))]
+    facts = {"engine": __version__, "original_path": original, "hashes": hashes, "route": "non-pe", "kind": result["kind"],
+             "nonpe": result["summary"], "rule_scan": rules, "layers": peeled.summary, "timings": timings}
+    verdict = _finish(config, case, verdict, facts, result["text"], chain)
+    return {"case": str(case), "route": "non-pe", "verdict": verdict, "timings": timings}
+
+
+def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, chain: Tuple[str, ...] = (),
+        name: str = "") -> Dict[str, Any]:
+    """Triage one file. ``chain``: SHA-256 of the containers it came out of; ``name``: its original file name."""
+    from engine.analysis import local_triage, peel_step, toolchain
+    from engine.deobf import annotations
+    from engine.unpack import children, recipe_runner
+    from ida_ai_malware_analyst_plugin.analysis import local_unpack
+    from ida_ai_malware_analyst_plugin.analysis.pe_static import parse_pe_file
+
+    config = load_config()
+    case = prepare_case(Path(sample), cases_dir)
+    copy = case / "sample.bin"
+    original = _original(Path(sample), case)
+    timings: Dict[str, Any] = {}
+
+    def timed(label: str, action: Callable[[], Any]) -> Any:
+        started = time.monotonic()
+        try:
+            return action()
+        finally:
+            timings[label] = round(time.monotonic() - started, 2)
+
+    hashes = file_hashes(copy)
+    extras = timed("intake", lambda: pe_extras.analyse(copy, case) if hashes["is_pe"] else {})
+    rules = timed("signatures", lambda: yara_scan.scan(config, copy))
+    known = {hit.family for hit in rules.hits}
+    pe = parse_pe_file(str(copy)) if hashes["is_pe"] else None
+
+    # L1b: static layer peel (decrypt / decompress / decode / carve) + rule rescan of the layers
+    def peel() -> Any:
+        try:
+            return peel_step.run(config, copy, case, pe, known)
+        except Exception as exc:  # the peel never blocks the rest of the pipeline
+            return peel_step.PeelStep(local_unpack.LocalUnpack(note="layer peel failed: {0}".format(str(exc)[:160])), {})
+
+    peeled = timed("layer_peel", peel)
+    try:
+        recipe_runner.merge(case)   # the peel rewrote layers.json: put earlier recipe outputs back
+    except Exception as exc:
+        timings["recipe_error"] = str(exc)[:200]
+
+    if not hashes["is_pe"]:
+        return _run_nonpe(config, copy, case, name or Path(original).name, original, hashes, rules, peeled, timings, cases_dir,
+                          rescan, chain)
+
+    # .NET route: IL assessment, resources peeled with keys from the IL, embedded assemblies, ILSpy C#
+    from engine.dotnet import overview as il_overview, route as dotnet_route
+
+    dotnet_step = None
+    if dotnet_route.is_dotnet(copy.read_bytes()[:64 * 1024 * 1024]):
+        try:
+            dotnet_step = timed("dotnet", lambda: dotnet_route.run(config, copy, case, pe, known))
+        except Exception as exc:  # the .NET route never blocks the rest of the pipeline
+            timings["dotnet_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
+    unpack = peeled.unpack if dotnet_step is None else dotnet_route.merge(peeled.unpack, dotnet_step.unpack)
+    route_name = "dotnet-pe" if dotnet_step is not None else "native-pe"
+
+    # L6 first: a known family's pack runs before the generic analysis
+    family = timed("family", lambda: _family(config, copy, case, hashes, rules, peeled.summary))
+
+    # L2: pure IL gets its overview from the metadata, everything else from Ghidra
+    if rescan and (case / "ghidra_raw.json").is_file():
+        (case / "ghidra_raw.json").unlink()
+
+    def overview() -> Path:
+        raw = None
+        if dotnet_step is not None and config.get("dotnet", {}).get("skip_ghidra", True):
+            raw = il_overview.build(copy, case / "dotnet" / runner.DOTNET_RAW)
+        return raw or runner.export(config, copy, case)
+
+    raw = timed("overview", overview)
+    timings["overview_source"] = "il-metadata" if raw.name == runner.DOTNET_RAW else "ghidra"
+
+    # L3
+    triage = timed("local_verdict", lambda: local_triage.run(raw, copy, rules, unpack, config))
+    if not family.get("family") and triage.fingerprints.get("matches"):
+        family = _family(config, copy, case, hashes, rules, peeled.summary, triage.fingerprints["matches"])
+    if raw.name != runner.DOTNET_RAW:
+        try:
+            annotations.write(case, annotations.build(triage))
+        except Exception as exc:
+            timings["annotations_error"] = str(exc)[:200]
+
+    outcome = triage.outcome
+    summary = local_triage.summary(triage)
+    facts = {
+        "engine": __version__, "original_path": original, "hashes": hashes, "route": route_name,
+        "dotnet": dotnet_step.summary if dotnet_step is not None else None,
+        "pe": outcome.pe, "pe_extras": extras, "static_findings": outcome.static_findings, "packing": outcome.packing,
+        "rule_scan": outcome.rule_scan, "layers": peeled.summary, "family": family, "fingerprints": triage.fingerprints,
+        "timings": timings,
+    }
+    try:
+        facts["toolchain"] = toolchain.detect(_jsonable(facts), summary, copy.read_bytes())
+    except Exception as exc:
+        facts["toolchain"] = {"toolchain": "unknown", "error": str(exc)[:200]}
+    _write(case / "overview.json", summary)
+    local = outcome.verdict
+    verdict = {
+        "classification": local.classification, "subtype": local.subtype, "confidence": local.confidence,
+        "headline": local.headline, "language": local.language,
+        "author_functions": local.author_function_count, "total_functions": local.total_function_count,
+        "family_hints": list(local.family_hints), "confidence_factors": list(local.confidence_factors),
+        "family_rules": [{"rule": hit.rule, "family": hit.family, "source": hit.source, "user": hit.user,
+                          "functions": ["0x{0:X} {1}".format(a, n) for a, n in hit.functions]}
+                         for hit in tuple(outcome.rule_scan.hits) + tuple(unpack.rule_hits)],
+        "final_payloads": peeled.summary.get("final_payloads", []),
+        "hidden_indicators": peeled.summary.get("hidden_indicators", []),
+        "fingerprint_matches": triage.fingerprints.get("matches", []),
+        "similar_files": triage.fingerprints.get("file_matches", []),
+        "decided_by": "local", "ai_raised": False,
+    }
+    if dotnet_step is not None:
+        verdict["dotnet"] = {key: dotnet_step.summary.get(key) for key in (
+            "assembly", "entry_point", "code_visible", "hidden_reason", "obfuscation", "findings", "payloads")}
+        verdict["dotnet"]["decompiled"] = (dotnet_step.summary.get("decompiled") or {}).get("file", "")
+    verdict.update(verdict_to_dict(local))
+    verdict = _apply_family(_jsonable(verdict), _jsonable(family))
+
+    # child cases: decrypted / decoded / embedded executables, including a family pack's payloads
+    planned = [(path, "") for path in children.plan(case, peeled.summary, depth=len(chain))]
+    if children.depth_of(chain)[1]:
+        for item in family.get("payloads") or []:
+            path = _family_payload(case, item)
+            if path is not None:
+                planned.insert(0, (path, str(item.get("via") or "family pack")))
+    records, seen = [], set()
+
+    def triage_children() -> None:
+        for path, via in planned[:children.MAX_CHILDREN]:
+            digest = file_hashes(path)["sha256"]
+            if digest in seen:
+                continue
+            seen.add(digest)
+            done = _child(path, path.name, cases_dir, rescan, chain + (case.name,))
+            record = children.child_record(case, path, done)
+            if via:
+                record.update({"sha256": digest, "how": "decrypted", "via": "family pack: " + via})
+            records.append(dict(record, error=done.get("error", "")))
+
+    timed("children", triage_children)
+    verdict = children.combine(verdict, records, pe=outcome.pe)
+    verdict["yara"] = timed("yara", lambda: _build_rule(config, triage, copy, case, dotnet_step, unpack, verdict))
+
+    text = triage.text
+    if family.get("family"):
+        text += "\n\nFamily pack: {0} ({1}, {2}); matched by {3}".format(
+            family["family"], family.get("variant") or family.get("kind"), family.get("confidence"),
+            "; ".join(str(item) for item in family.get("matched_by") or [])[:400])
+        text += "\n  configuration: family\\family.json"
+    for item in triage.fingerprints.get("matches") or []:
+        text += "\n\nFunction fingerprints: {0} - {1:.0%} of the author code".format(item["family"], item["similarity"])
+    if dotnet_step is not None:
+        decompiled = dotnet_step.summary.get("decompiled") or {}
+        text += "\n\n.NET route (static; dotnet\\dotnet.json):\n" + "\n".join("  " + line for line in dotnet_step.lines)
+        text += "\n  decompiled C#: {0} ({1})".format(decompiled.get("file") or "-", decompiled.get("status", "?"))
+        for item in dotnet_step.summary.get("resources", [])[:40]:
+            text += "\n  resource {0}: {1}, {2:,} bytes{3}".format(item["name"], item.get("type", ""), item.get("size", 0),
+                                                                  ", " + item["peeled"] if item.get("peeled") else "")
+    if verdict["yara"].get("status") != "skipped":
+        text += "\n\nYARA rule: {0} - {1}".format(verdict["yara"].get("rule") or "-", verdict["yara"].get("verification", ""))
+        for weak in verdict["yara"].get("weaknesses", []):
+            text += "\n  weakness: " + weak
+    verdict = _finish(config, case, verdict, facts, text, chain)
+    return {"case": str(case), "route": route_name, "verdict": verdict, "timings": timings}
+
+
+def _family_payload(case: Path, item: Dict[str, Any]) -> Optional[Path]:
+    """The router's payload file, only when it lies in the case folder and its hash is the recorded one."""
+    root = (case / "family").resolve()
+    for value in (item.get("path"), item.get("file")):
+        if not value:
+            continue
+        for path in ([Path(value)] if Path(str(value)).is_absolute() else list(root.rglob(Path(str(value)).name))):
+            path = path.resolve()
+            if root in path.parents and path.is_file():
+                try:
+                    if path.read_bytes()[:2] == b"MZ" and file_hashes(path)["sha256"] == item.get("sha256"):
+                        return path
+                except OSError:   # blocked by antivirus: the hash and config stay in family.json
+                    continue
+    return None

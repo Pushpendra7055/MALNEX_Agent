@@ -1,0 +1,128 @@
+"""The final answer for a case: MALWARE, PUP or CLEAN.
+
+``finalize`` turns the engine's four classes into the three an analyst acts on. INCONCLUSIVE is returned only
+when the code that matters could not be read; it then says why and what to do next. A suspicion on readable
+code always gets a decision, but never a silent one: ``warnings`` and ``needs_review`` carry what is open.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List
+
+MALWARE, PUP, CLEAN, INCONCLUSIVE = "MALWARE", "PUP", "CLEAN", "INCONCLUSIVE"
+SUSPICION_SCORE = 40        # the engine's own SUSPICIOUS / PUP band starts here
+STRONG_EVIDENCE = 15
+_WEIGHT = re.compile(r"^\[([+-]?\d+)\]\s*(.*)", re.S)
+_HIDDEN_NOTE = "inconclusive, not clean: "
+
+
+def weights(lines: Any) -> List[tuple]:
+    """``[(weight, text)]`` of the formatted evidence lines in verdict.json."""
+    output = []
+    for line in lines or ():
+        match = _WEIGHT.match(str(line))
+        output.append((int(match.group(1)), match.group(2)) if match else (0, str(line)))
+    return output
+
+
+def _dotnet(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
+    value = verdict.get("dotnet") or facts.get("dotnet") or {}
+    return value if isinstance(value, dict) else {}
+
+
+def hidden_reason(verdict: Dict[str, Any], facts: Dict[str, Any]) -> str:
+    """Why the code that matters is not readable ("" when it is)."""
+    dotnet = _dotnet(verdict, facts)
+    if dotnet.get("code_visible") is False:
+        return dotnet.get("hidden_reason") or "the .NET method bodies are not readable"
+    for note in verdict.get("notes") or ():
+        if str(note).startswith(_HIDDEN_NOTE):
+            return str(note)[len(_HIDDEN_NOTE):]
+    if "payload not visible" in str(verdict.get("subtype", "")).lower():
+        return "the payload is not visible in the file as stored"
+    if str(facts.get("hidden_reason") or ""):
+        return str(facts["hidden_reason"])
+    return ""
+
+
+def _open_points(verdict: Dict[str, Any], facts: Dict[str, Any]) -> List[str]:
+    points: List[str] = []
+    packing = facts.get("packing") or {}
+    layers = facts.get("layers") or {}
+    payloads = verdict.get("final_payloads") or layers.get("final_payloads") or []
+    visible = _dotnet(verdict, facts).get("code_visible") is True
+    if packing.get("packed_likelihood") in ("likely", "very_likely") and not payloads and not visible:
+        points.append("the file looks packed ({0}) and no payload was recovered: a hidden payload is not covered by this "
+                      "verdict".format(str(packing["packed_likelihood"]).replace("_", " ")))
+    if any(str(note).startswith("wrapper:") for note in verdict.get("notes") or ()):
+        points.append("installer / wrapper: the files it carries or downloads are not covered by this verdict")
+    if (facts.get("timings") or {}).get("dotnet_error"):
+        points.append("the .NET route failed: " + str(facts["timings"]["dotnet_error"]))
+    return points
+
+
+def _unpack_step(reason: str) -> str:
+    low = reason.lower()
+    if ".net" in low or "il " in low:
+        return "recover the protected IL (static string / resource keys first); a memory dump is [DYNAMIC] and needs the analyst's consent"
+    if "installer" in low or "wrapper" in low:
+        return "extract the embedded files and triage each one"
+    if "visual basic" in low:
+        return "decompile the VB6 p-code / native code with a VB decompiler"
+    return ("find the key or decoder in the code, add it to peel.keys_hex or write a recipe, and re-run; a memory dump is "
+            "[DYNAMIC] and needs the analyst's consent")
+
+
+def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
+    """A copy of ``verdict`` with ``final``, ``reason``, ``next_step``, ``warnings`` and ``needs_review``."""
+    out = dict(verdict)
+    label = str(verdict.get("classification") or "").upper()
+    score = int(verdict.get("score") or 0)
+    evidence = sorted((item for item in weights(verdict.get("evidence")) if item[0] > 0), key=lambda item: -item[0])
+    top = "; ".join(text for _weight, text in evidence[:2])
+    subtype = str(verdict.get("subtype") or "")
+    hidden = hidden_reason(verdict, facts)
+    warnings = _open_points(verdict, facts)
+    step = ""
+    if label == "MALWARE":
+        final, reason = MALWARE, (subtype + ": " if subtype else "") + (top or "malicious behaviour corroborated")
+        if hidden:
+            warnings.insert(0, "part of the code is hidden: " + hidden)
+        step = "contain the file; report the IOCs" + ("; recover the hidden payload" if hidden or not (
+            verdict.get("final_payloads")) and warnings else "")
+    elif label in ("PUP/PUA", "PUP"):
+        hints = [str(item) for item in verdict.get("family_hints") or ()]
+        final, reason = PUP, (subtype + ": " if subtype else "") + (hints[0] if hints else top or "potentially unwanted software")
+        if hidden:
+            warnings.insert(0, "part of the code is hidden: " + hidden)
+        step = "decide by policy: allow only where the tool is wanted"
+    elif hidden:
+        final, reason, step = INCONCLUSIVE, "the code that matters is not readable: " + hidden, _unpack_step(hidden)
+        warnings.insert(0, "not clean: nothing malicious was seen because the code was not seen")
+    elif label == "LEGITIMATE":
+        final = CLEAN
+        reason = "no malicious or unwanted behaviour in the code that was read"
+        good = [text for weight, text in weights(verdict.get("mitigating")) if weight < 0]
+        reason += " ({0})".format(good[0]) if good else ""
+        if score >= 20:
+            warnings.append("weak indicators remain (score {0}/100): {1}".format(score, top))
+        step = "none" if not warnings else "review the open points in warnings"
+    elif label == "SUSPICIOUS-INCONCLUSIVE":
+        ai_flag = subtype.lower().startswith("ai flagged")
+        if score >= SUSPICION_SCORE or ai_flag or (evidence and evidence[0][0] >= STRONG_EVIDENCE):
+            final = PUP
+            reason = "suspicious but not proven malicious (score {0}/100): {1}".format(score, top or subtype or "see the evidence")
+        else:
+            final = CLEAN
+            reason = "readable code with weak indicators only (score {0}/100): {1}".format(score, top or "none named")
+        warnings.insert(0, "the local engine called this SUSPICIOUS; {0} is the closest final class, not a confirmation".format(final))
+        step = "review the top functions (AI trigger: borderline verdict) before relying on this"
+    else:
+        final = INCONCLUSIVE
+        reason = "no verdict was produced for this file" + (": " + str(verdict["error"]) if verdict.get("error") else "")
+        step = "check the case logs and re-run the triage"
+    out.update({"final": final, "reason": reason, "next_step": step, "warnings": warnings,
+                "needs_review": bool(final == INCONCLUSIVE or label == "SUSPICIOUS-INCONCLUSIVE"
+                                     or (final == CLEAN and warnings))})
+    return out

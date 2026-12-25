@@ -1,0 +1,60 @@
+{
+  "toolchain": "go",
+  "name": "Go",
+  "language": "Go",
+  "detect": [
+    {
+      "source": "data_hex",
+      "pattern": "ff20476f206275696c64696e663a",
+      "weight": 5,
+      "evidence": "Go build info blob"
+    },
+    {
+      "source": "data_regex",
+      "pattern": "(\\xF0\\xFF\\xFF\\xFF|\\xF1\\xFF\\xFF\\xFF|\\xFA\\xFF\\xFF\\xFF|\\xFB\\xFF\\xFF\\xFF)\\x00\\x00[\\x01\\x02\\x04][\\x04\\x08]",
+      "weight": 3,
+      "evidence": "pclntab header"
+    },
+    {
+      "source": "section",
+      "pattern": "^\\.(gopclntab|go\\.buildinfo|noptrdata|symtab)$",
+      "weight": 2,
+      "evidence": "Go section"
+    },
+    {
+      "source": "function",
+      "pattern": "^(runtime[._]|main[._]main$|go[._:]buildid)",
+      "weight": 4,
+      "evidence": "Go runtime function names",
+      "minimum": 3
+    }
+  ],
+  "library_id": {
+    "source": "pclntab function names, the standard module list and the build-info dependency list",
+    "regex": "^(runtime|internal|sync|syscall|reflect|fmt|os|io|net|crypto|encoding|strings|strconv|bytes|bufio|time|math|unicode|sort|errors|context|path|log|regexp|compress|hash|text|html|mime|go|vendor/golang\\.org|golang\\.org/x)[/.]"
+  },
+  "author_start": {
+    "entry": "_rt0_amd64_windows",
+    "follow": [
+      "runtime.rt0_go",
+      "runtime.main",
+      "main.main"
+    ],
+    "how": "main.init and main.main, then every module those call that is neither standard library nor a build-info dependency."
+  },
+  "noise": {
+    "functions": [
+      "^runtime\\.",
+      "^type[.:]\\.?(eq|hash)"
+    ],
+    "strings": [
+      "^runtime: ",
+      "^go1\\.\\d+",
+      "goroutine"
+    ],
+    "notes": [
+      "Every Go file has high-entropy looking pclntab data and thousands of functions: file size is not a signal.",
+      "With garble the names are random: use the structural fallback."
+    ]
+  }
+}

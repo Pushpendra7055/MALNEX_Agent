@@ -1,0 +1,4 @@
+# tier sha256 note
+build   83dc6a0d229fd0f67c6cc6a1ab48d6a527d28d24f0c84457831cb6919dca0b5c 805DEB9A09DB2E96CDB4AB4186EFC881 loader
+build   9a47200ee60d230e8ebf5e4ede44784072cd17ddc8a62b7870cb350043e2ae96 8EC27B6FCE7423CC17385CBB77191DDD loader (same PE body, new overlay)
+stage2  87548172dd685a261bed2a15b8c2d924c2459359e33a3c7c6bfd11c9b443ea13 decrypted C2 bot (fake taskhostw.exe)

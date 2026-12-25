@@ -1,0 +1,42 @@
+{
+  "family": "cliphist",
+  "kind": "family",
+  "note": "Fingerprints from cases\\83dc6a0d, 9a47200e and 87548172. imphash and TLSH are weak: the router needs the extractor to confirm them.",
+  "tiers": [
+    {
+      "tier": "build",
+      "description": "Loader (stage 1): padded PE, hidden helper section, three encrypted chunks",
+      "sha256": [
+        "83dc6a0d229fd0f67c6cc6a1ab48d6a527d28d24f0c84457831cb6919dca0b5c",
+        "9a47200ee60d230e8ebf5e4ede44784072cd17ddc8a62b7870cb350043e2ae96"
+      ],
+      "sha256_no_overlay": ["495c6e50a9839429c8768222cf58b87605094987b4210eac7b984fbc3a2e3268"],
+      "imphash": ["f112f01c9cd40d8cf11b840b2f69f1af"],
+      "tlsh": [
+        "T1A7C69F332BE0597801833F9391F99BA946F1C1EF3687DB733A456E82E496CD0909B6C5",
+        "T1DAE614332BE0597801833F9391F99BA946F1C1EF3687DB733A456E82E496CD0909B6C5"
+      ],
+      "tlsh_max_distance": 40,
+      "markers": [
+        {
+          "name": "de-stuff chunk loader (source, length, take, skip)",
+          "hex": "48 8D 15 ?? ?? ?? ?? 41 B8 ?? ?? ?? 00 41 B9 ?? 00 00 00 C7 44 24 20 ?? 00 00 00 E8",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "tier": "stage2",
+      "description": "C2 bot (stage 2): per-character string decoders and the .strenc section",
+      "sha256": ["87548172dd685a261bed2a15b8c2d924c2459359e33a3c7c6bfd11c9b443ea13"],
+      "sha256_no_overlay": ["87548172dd685a261bed2a15b8c2d924c2459359e33a3c7c6bfd11c9b443ea13"],
+      "imphash": ["c92876938a24147249333e258957d0c4"],
+      "tlsh": ["T15BB4C5B7D5D3A085EC7B8339741A5A03B37A3CC64229FD2225519E113EB62B3C6BDB05"],
+      "tlsh_max_distance": 40,
+      "markers": [
+        {"name": "encoded-string section", "section": ".strenc"},
+        {"name": "index mod 7 rotation", "hex": "B9 07 00 00 00 31 D2 48 F7 F1"}
+      ]
+    }
+  ]
+}

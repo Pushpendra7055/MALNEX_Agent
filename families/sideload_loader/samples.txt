@@ -1,0 +1,3 @@
+# tier sha256 note (the two tiers are different families)
+rust_vmstub          52f69aad22f94e4f6131dc9633fc52f0fbe1078304ca2fe953763a3f42081c92 stand-in for nvsmartmax.dll / vulkan-1.dll
+xmllite_downloader   b71fe641fe86501b1ed6f9e47950aa9e38c3c1716a593102b5bd6c8aec20a35b fake xmllite.dll, configured

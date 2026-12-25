@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    malnex ildecomp: read-only C# decompiler CLI built on ILSpy's own ICSharpCode.Decompiler.dll.
+    The assembly being decompiled is read as metadata (System.Reflection.Metadata); it is never loaded
+    into the runtime or executed. No NuGet packages: the decompiler DLL comes from the ILSpy install.
+
+      dotnet build -c Release  (or tools\ildecomp\build.ps1)
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ILSpyDir Condition="'$(ILSpyDir)' == ''">$(LOCALAPPDATA)\Programs\ILSpy</ILSpyDir>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType>none</DebugType>
+    <PathMap>$(MSBuildProjectDirectory)=/ildecomp</PathMap>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="ICSharpCode.Decompiler">
+      <HintPath>$(ILSpyDir)\ICSharpCode.Decompiler.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

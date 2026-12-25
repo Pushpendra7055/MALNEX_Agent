@@ -1,0 +1,66 @@
+{
+  "toolchain": "nim",
+  "name": "Nim",
+  "language": "Nim",
+  "detect": [
+    {
+      "source": "function",
+      "pattern": "^(NimMain|NimMainInner|NimMainModule|nimGC_|nimRegister|nimFrame|nimZeroMem|PreMain)",
+      "weight": 5,
+      "evidence": "Nim runtime function names"
+    },
+    {
+      "source": "function",
+      "pattern": "__[A-Za-z0-9]+_u\\d+$",
+      "weight": 3,
+      "evidence": "Nim-mangled names",
+      "minimum": 3
+    },
+    {
+      "source": "data",
+      "pattern": "@Mstdlib@s",
+      "weight": 4,
+      "evidence": "Nim module name string"
+    },
+    {
+      "source": "data",
+      "pattern": "fatal.nim",
+      "weight": 3,
+      "evidence": "Nim source name"
+    },
+    {
+      "source": "data",
+      "pattern": "SIGSEGV: Illegal storage access. (Attempt to read from nil?)",
+      "weight": 4,
+      "evidence": "Nim runtime message"
+    }
+  ],
+  "library_id": {
+    "source": "std module regex on mangled names",
+    "regex": "^(nim[A-Z]|system_|.*__(system|strutils|os|osproc|times|tables|parseutils|streams|winlean|asyncdispatch|httpclient)_(u?\\d+)|@?[Mm]stdlib)"
+  },
+  "author_start": {
+    "entry": "main / WinMain / DllMain",
+    "follow": [
+      "NimMain",
+      "NimMainInner",
+      "NimMainModule"
+    ],
+    "how": "NimMainModule holds the top-level code of the main module; PreMain initialises imported modules."
+  },
+  "noise": {
+    "functions": [
+      "^(nimGC_|rawAlloc__|addZCT|nimFrame|popFrame)"
+    ],
+    "strings": [
+      "\\.nim$",
+      "^over- or underflow$",
+      "^index out of bounds",
+      "^SIG(SEGV|ABRT|FPE)"
+    ],
+    "notes": [
+      "Nim compiles through C, usually with MinGW: a MinGW signal is expected and a Nim signal wins over it.",
+      "Nim resolves most imports with LoadLibrary and GetProcAddress (nimGetProcAddr): dynamic resolving alone is not evasion."
+    ]
+  }
+}

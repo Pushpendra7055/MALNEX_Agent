@@ -1,0 +1,82 @@
+{
+  "toolchain": "delphi",
+  "name": "Delphi",
+  "language": "Delphi/C++Builder",
+  "detect": [
+    {
+      "source": "function",
+      "pattern": "^(@System@|@Sysinit@|@Classes@|System\\.|System::|Sysinit::)",
+      "weight": 4,
+      "evidence": "Delphi RTL symbols"
+    },
+    {
+      "source": "section_set",
+      "pattern": [
+        ".itext",
+        ".didata"
+      ],
+      "weight": 3,
+      "evidence": "Delphi section pair"
+    },
+    {
+      "source": "section_set",
+      "pattern": [
+        "CODE",
+        "DATA",
+        "BSS"
+      ],
+      "weight": 3,
+      "evidence": "classic Borland sections"
+    },
+    {
+      "source": "section",
+      "pattern": "^\\.itext$",
+      "weight": 2,
+      "evidence": "Delphi initialisation section"
+    },
+    {
+      "source": "data",
+      "pattern": "SOFTWARE\\Borland\\Delphi\\RTL",
+      "weight": 4,
+      "evidence": "Borland RTL registry key"
+    },
+    {
+      "source": "data",
+      "pattern": "SOFTWARE\\Embarcadero",
+      "weight": 2,
+      "evidence": "Embarcadero string"
+    },
+    {
+      "source": "resource",
+      "pattern": "^(DVCLAL|PACKAGEINFO)$",
+      "weight": 4,
+      "evidence": "Delphi resource (DVCLAL / PACKAGEINFO)"
+    }
+  ],
+  "library_id": {
+    "source": "RTL and VCL unit list (PACKAGEINFO names the linked units)",
+    "regex": "^@?(System|SysInit|SysUtils|Classes|Windows|Messages|Graphics|Controls|Forms|Dialogs|StdCtrls|ExtCtrls|Variants|TypInfo|Registry|ActiveX|ComObj|Vcl\\.|Winapi\\.)"
+  },
+  "author_start": {
+    "entry": "InitExe / _InitLib",
+    "follow": [
+      "InitTable",
+      "Application.Run"
+    ],
+    "how": "Walk the unit init table passed to InitExe (author units come last), then the main form's DFM resource for event handler names."
+  },
+  "noise": {
+    "functions": [
+      "^@System@(@LStr|@UStr|@DynArray|@HandleAnyException)"
+    ],
+    "strings": [
+      "^Portions Copyright .* (Borland|Embarcadero)",
+      "^SOFTWARE\\\\Borland",
+      "^FastMM"
+    ],
+    "notes": [
+      "The compile time 1992-06-19 is a linker default: not tampering.",
+      "Inno Setup and many installers are Delphi: check the overlay and the script before calling it a dropper."
+    ]
+  }
+}

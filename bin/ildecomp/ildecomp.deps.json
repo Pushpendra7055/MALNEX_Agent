@@ -1,0 +1,39 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v10.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v10.0": {
+      "ildecomp/1.0.0": {
+        "dependencies": {
+          "ICSharpCode.Decompiler": "11.3.0.10298"
+        },
+        "runtime": {
+          "ildecomp.dll": {}
+        }
+      },
+      "ICSharpCode.Decompiler/11.3.0.10298": {
+        "runtime": {
+          "ICSharpCode.Decompiler.dll": {
+            "assemblyVersion": "11.3.0.10298",
+            "fileVersion": "11.3.0.10298"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "ildecomp/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "ICSharpCode.Decompiler/11.3.0.10298": {
+      "type": "reference",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

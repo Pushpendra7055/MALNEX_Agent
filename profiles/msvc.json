@@ -1,0 +1,68 @@
+{
+  "toolchain": "msvc",
+  "name": "MSVC",
+  "language": "C/C++",
+  "detect": [
+    {
+      "source": "rich",
+      "pattern": true,
+      "weight": 3,
+      "evidence": "Rich header (Microsoft linker)"
+    },
+    {
+      "source": "rich_unparsed",
+      "pattern": true,
+      "weight": 1,
+      "evidence": "Rich marker present but the header does not parse (damaged or forged)"
+    },
+    {
+      "source": "function",
+      "pattern": "^_*(__security_init_cookie|__security_check_cookie|__scrt_|_CRT_INIT|__GSHandlerCheck|_RTC_)",
+      "weight": 3,
+      "evidence": "MSVC CRT function names"
+    },
+    {
+      "source": "import_dll",
+      "pattern": "^(vcruntime\\d+(_1)?|msvcp\\d+|msvcr\\d+|ucrtbase|api-ms-win-crt-.*)$",
+      "weight": 2,
+      "evidence": "links the Microsoft C runtime"
+    },
+    {
+      "source": "section",
+      "pattern": "^(\\.fptable|\\.gfids|\\.giats|_RDATA|\\.00cfg|\\.msvcjmc)$",
+      "weight": 1,
+      "evidence": "section written by the Microsoft toolset"
+    }
+  ],
+  "library_id": {
+    "source": "Ghidra FID for the matching MSVC version, then the CRT name regex",
+    "regex": "^(_*__scrt_|_*__acrt_|_*__vcrt_|__security_|__GSHandler|_RTC_|__CxxFrameHandler|__std_|_initterm|_onexit|std::|operator (new|delete))",
+    "check": "/JMC builds call a __CheckForDebuggerJustMyCode hook at the start of every author function"
+  },
+  "author_start": {
+    "entry": "_DllMainCRTStartup / __scrt_common_main_seh",
+    "follow": [
+      "main",
+      "wmain",
+      "WinMain",
+      "wWinMain",
+      "DllMain"
+    ],
+    "how": "From the entry point, skip __security_init_cookie; the call whose result goes to exit is main. For a DLL, dllmain_dispatch calls DllMain."
+  },
+  "noise": {
+    "functions": [
+      "^_*(memcpy|memset|memmove|strlen|_malloc_base|_free_base|__acrt_|__scrt_|_seh_)"
+    ],
+    "strings": [
+      "^Runtime Error!",
+      "^(api|ext)-ms-win-",
+      "^Unknown exception$",
+      "^bad allocation$"
+    ],
+    "notes": [
+      "IsDebuggerPresent, QueryPerformanceCounter and SetUnhandledExceptionFilter are used by the CRT itself: not anti-debug on their own.",
+      "The Rich header is also present in Rust and Go files linked with link.exe."
+    ]
+  }
+}

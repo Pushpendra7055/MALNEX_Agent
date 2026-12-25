@@ -1,0 +1,44 @@
+{
+  "note": "What setup.bat downloads, from the makers only. The hashes come from the makers' release data; a file that does not match is refused. For a new version change version, file, url and hash together.",
+  "python": {
+    "version": "3.12.10", "mb": 14, "file": "python.3.12.10.zip", "licence": "PSF-2.0",
+    "url": "https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg",
+    "sha512_base64": "u9pNz2iKlCEbYtUJaKkbOPMF0LjR7NkCafdKhvigpPzrt8oWKgdTpHaR6z3wyWQAm9PYGUxv0Zr66NX9AeHMDw=="
+  },
+  "yara": {
+    "version": "4.6.0", "mb": 2, "file": "yara-4.6.0-2443-win64.zip", "licence": "BSD-3-Clause",
+    "url": "https://github.com/VirusTotal/yara/releases/download/v4.6.0/yara-4.6.0-2443-win64.zip",
+    "sha256": "5e7124f173ed442458429ac0f79a4db2c024cc183c595737d477a7575d81e6dc"
+  },
+  "seven_zip_reader": {
+    "version": "26.06", "mb": 1, "file": "7zr.exe", "licence": "LGPL-2.1",
+    "url": "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe",
+    "sha256": "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc"
+  },
+  "seven_zip": {
+    "version": "26.06", "mb": 2, "file": "7z2606-x64.exe", "licence": "LGPL-2.1, unRAR restriction",
+    "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe",
+    "sha256": "9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec"
+  },
+  "jdk": {
+    "version": "25.0.5.1+2", "mb": 135, "file": "OpenJDK25U-jdk_x64_windows_hotspot_25.0.5.1_2.zip",
+    "licence": "GPL-2.0 with Classpath Exception",
+    "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_windows_hotspot_25.0.5.1_2.zip",
+    "sha256": "849d380ab0a64d9098e7d3a2de28beb73841c3b255c8284f019ccd8748c5eb5b"
+  },
+  "ghidra": {
+    "version": "12.2", "mb": 543, "file": "ghidra_12.2_PUBLIC_20261016.zip", "licence": "Apache-2.0",
+    "url": "https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip",
+    "sha256": "2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67"
+  },
+  "dotnet": {
+    "version": "10.0.16", "mb": 35, "file": "dotnet-runtime-10.0.16-win-x64.zip", "licence": "MIT",
+    "url": "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-win-x64.zip",
+    "sha512": "49d59abed15d08c1369a9b8b4441dc472ef95a915d38c0c1090d0b2d6b5fa9e430cf4e6a410629afeab54dac4b3b0d102ebcdc07ae3930f5954dcf8fe0c30858"
+  },
+  "rules": {
+    "version": "Yara_rules", "mb": 2, "file": "yara_rules.zip", "licence": "MIT; Malpedia rules carry their own licence",
+    "url": "https://github.com/Pushpendra7055/Yara_Repo/archive/refs/tags/Yara_rules.zip",
+    "note": "No fixed hash, because the tag moves when the rules are updated. Only .yar text is taken, never the exe, and every file must compile."
+  }
+}

@@ -1,0 +1,81 @@
+{
+  "toolchain": "rust",
+  "name": "Rust",
+  "language": "Rust",
+  "detect": [
+    {
+      "source": "function",
+      "pattern": "^(_ZN(4core|5alloc|3std)|_R[NI]|core::|alloc::|std::(rt|panicking|sys|sys_common|io|thread|backtrace)::|<core::|rust_eh_personality|__rust_)",
+      "weight": 4,
+      "evidence": "Rust core/alloc/std symbols"
+    },
+    {
+      "source": "data",
+      "pattern": "/rustc/",
+      "weight": 4,
+      "evidence": "rustc source path"
+    },
+    {
+      "source": "data_regex",
+      "pattern": "[\\\\/]\\.?cargo[\\\\/]registry[\\\\/]",
+      "weight": 4,
+      "evidence": "cargo registry path"
+    },
+    {
+      "source": "data",
+      "pattern": "RUST_BACKTRACE",
+      "weight": 3,
+      "evidence": "Rust panic runtime string"
+    },
+    {
+      "source": "data",
+      "pattern": "called `Option::unwrap()` on a `None` value",
+      "weight": 3,
+      "evidence": "Rust panic message"
+    },
+    {
+      "source": "import_set",
+      "pattern": [
+        "ntdll!NtReadFile",
+        "ntdll!RtlNtStatusToDosError"
+      ],
+      "weight": 2,
+      "evidence": "direct ntdll file imports as made by Rust std"
+    },
+    {
+      "source": "export_dll",
+      "pattern": "(?i)rust",
+      "weight": 2,
+      "evidence": "internal DLL name contains 'rust'"
+    }
+  ],
+  "library_id": {
+    "source": "crate list from cargo\\registry paths and mangled names",
+    "regex": "^(_ZN(4core|5alloc|3std|9hashbrown|14rustc_demangle)|core::|alloc::|std::(rt|panicking|sys|sys_common|io|thread|backtrace)::|hashbrown::|rustc_demangle::|compiler_builtins::|__rust_)"
+  },
+  "author_start": {
+    "entry": "mainCRTStartup",
+    "follow": [
+      "main",
+      "std::rt::lang_start",
+      "std::rt::lang_start_internal"
+    ],
+    "how": "main passes the author's main to lang_start as its first argument. In a DLL start at the exports and DllMain."
+  },
+  "noise": {
+    "functions": [
+      "(core::fmt|core::panicking|std::panicking|std::backtrace|rustc_demangle)"
+    ],
+    "strings": [
+      "^called `(Option|Result)::",
+      "^attempt to ",
+      "library[\\\\/](core|alloc|std)[\\\\/]src",
+      "^RUST_BACKTRACE"
+    ],
+    "notes": [
+      "Built with the msvc target it also carries a Rich header and the MSVC CRT: a Rust signal wins over them.",
+      "Strings are stored without terminators and run together: split them by the (pointer, length) pairs in the code.",
+      "panic=abort with stripped paths can leave no Rust strings at all."
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "family": "sideload_loader",
+  "kind": "technique",
+  "note": "Two unrelated families that share only the side-loading technique. Each tier is one family: never merge their rules or attribution.",
+  "tiers": [
+    {
+      "tier": "rust_vmstub",
+      "description": "DLL whose exports are stubs; a small arithmetic VM computes the real targets; runs a side-by-side .bin file",
+      "sha256": ["52f69aad22f94e4f6131dc9633fc52f0fbe1078304ca2fe953763a3f42081c92"],
+      "sha256_no_overlay": ["52f69aad22f94e4f6131dc9633fc52f0fbe1078304ca2fe953763a3f42081c92"],
+      "imphash": ["d8a56ae164fdd785efc04449f0e32597"],
+      "tlsh": ["T136D34A07B7A540BBD467C23C86534616FBB3B8144B21ABDF07A846262F677C49D3EB24"],
+      "tlsh_max_distance": 40,
+      "markers": [
+        {"name": "5-byte-step VM decoder", "hex": "44 0F B6 14 11 44 32 54 11 01 41 0F B6 FA 83 C7 ?? 83 FF ??"}
+      ]
+    },
+    {
+      "tier": "xmllite_downloader",
+      "description": "Fake xmllite.dll: rolling-XOR strings, WinHTTP download, XORed JSON config appended to the file",
+      "sha256": ["b71fe641fe86501b1ed6f9e47950aa9e38c3c1716a593102b5bd6c8aec20a35b"],
+      "sha256_no_overlay": ["4888d3467e69df8386b3e5133b76418b0a247282903701ea202caeb998001e52"],
+      "imphash": ["b13c0cabf4db7ed79a1105988756e3a4"],
+      "tlsh": ["T1E4C35B2677A452F8C873C075DD9B5223D3B2745960B08B6F43A29D692F27312FE39B06"],
+      "tlsh_max_distance": 40,
+      "markers": [
+        {"name": "rolling-XOR string decoder", "hex": "6B C8 ?? 80 C1 ?? 02 CB 42 32 4C ?? 01"},
+        {"name": "16-byte XOR over the tail config", "hex": "4C 8D 05 ?? ?? ?? ?? 48 8B C1 83 E0 0F"}
+      ]
+    }
+  ]
+}

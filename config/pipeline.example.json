@@ -1,0 +1,65 @@
+{
+  "tools": {
+    "note": "Empty = found automatically: runtime\\ (filled by setup.bat), then PATH and the usual install folders. Relative paths start at the malnex folder; %VARS% work. Put this PC's own paths in pipeline.json.",
+    "yara": "",
+    "yara_rules": ["rules", "families"],
+    "seven_zip": "",
+    "ildecomp": "bin\\ildecomp\\ildecomp.dll",
+    "dotnet": "",
+    "ghidra_install_dir": "",
+    "ghidra_python": "",
+    "java_home": ""
+  },
+  "ai": {
+    "enabled": false,
+    "provider": "claude_code",
+    "providers_note": "claude_code, codex or gemini_cli: the CLI's own browser sign-in (malnex ai login <provider>). Also chatgpt (browser) and gemini, openai, claude (API key).",
+    "model": "",
+    "models": {"claude_code": "opus", "codex": "", "gemini_cli": ""},
+    "cli_paths": {"claude": "", "codex": "", "gemini": ""},
+    "verdict_turns": 3,
+    "timeout_seconds": 300,
+    "verdict_trigger_band": [40, 79],
+    "max_turns": 30,
+    "max_tool_calls": 40,
+    "token_budget": 600000,
+    "window_instructions": 180,
+    "max_windows_per_function": 8,
+    "may_raise_verdict": true
+  },
+  "peel": {
+    "enabled": true,
+    "time_budget_seconds": 60,
+    "keys_hex": [],
+    "note": "Static layer peel (L1b): never executes. Add keys found in the code (hex) to decrypt layers the auto key search misses."
+  },
+  "dotnet": {
+    "skip_ghidra": true,
+    "string_seconds": 25,
+    "decompile": true,
+    "decompile_seconds": 240,
+    "peel_seconds": 60,
+    "note": "Static .NET route: IL assessment, resources peeled with keys from the IL (static byte arrays, short strings), embedded assemblies, ILSpy C# via bin\\ildecomp (tools\\ildecomp\\build.ps1). Nothing is loaded or executed."
+  },
+  "families": {"enabled": true, "timeout_seconds": 60},
+  "fingerprint": {"enabled": true, "database": ""},
+  "emulation": {
+    "enabled": false,
+    "allowed_hosts": [],
+    "host_only_adapters": [],
+    "require_host_only_network": true,
+    "max_instructions": 5000000
+  },
+  "dynamic": {
+    "enabled": false,
+    "mal_unpack32": "",
+    "mal_unpack64": "",
+    "timeout_ms": 20000,
+    "note": "RUNS the sample. Isolated VM snapshot only; requires emulation gate + analyst confirmation."
+  },
+  "yara": {
+    "auto_build": true,
+    "wildcard_level": "balanced",
+    "clean_corpus": ["%SystemRoot%\\System32", "%SystemRoot%\\SysWOW64", "%ProgramFiles%"]
+  }
+}

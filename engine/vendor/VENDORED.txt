@@ -1,0 +1,80 @@
+Vendored from the IDA AI Malware Analyst plugin (owner-approved reuse, 2026-12-24).
+Source: ida_ai_malware_analyst (the owner's IDA plugin project), folder ida_ai_malware_analyst
+Version: see VERSION. Edit the original only when the user asks for a fix there (back it up as .bak). Every change is listed below.
+
+Local changes:
+- 2026-12-24 analysis/ai_verdict.py: AI-raise fix (also applied to the original plugin at the user's request;
+  plugin backup: ai_verdict.py.bak). Loader / in-memory execution behaviours are now decisive, and a MALWARE
+  call at >= 80% confidence that is above the local confidence raises on one validated, observed finding
+  with >= 2 evidence lines. Tests: tests\test_ai_verdict_raise.py.
+- 2026-12-24/25 synced from the original plugin after the analyst-requested fixes there (every edited original
+  file has a .bak beside it). Changes:
+  Detection
+  - analysis/pe_static.py: side-loading stand-in detection (exports of unrelated side-load targets such as
+    nvsmartmax + vulkan-1; unsigned only; 0 hits on 20,959 clean PEs); signed/verified DLLs not flagged;
+    rva_to_offset bounds; resource language parse; nested self-copy check; CA-name word match; brand
+    boundaries; glib keys; empty version strings; PE appended after the signature reported.
+  - analysis/verdict.py: "unpacked_payload" (statically decrypted executable) is a strong, malware-specific
+    behaviour (subtype "Loader / Crypter (encrypted payload)"); "metamorphic_code" evidence (weight 10) when
+    >= 2 author functions carry dense garbage code.
+  - analysis/code_signals.py: junk_code() metamorphic garbage-instruction detector (FunctionSignals.junk,
+    kind "junk_code"; 0 hits on 51,537 clean System32/SysWOW64 code runs); duplicate api_hashing / ROR-13 address.
+  - analysis/family_markers.py: unique markers matched directly.  analysis/code_origin.py: Rust v0 mangling.
+  - analysis/justification.py: phrases for vb6_loader, packed_*, entry_stub, low_coverage, masquerade,
+    side_loading, evasive_code, unpacked_payload, hidden_ioc, metamorphic_code; fallback phrase; installer text.
+  AI verdict
+  - analysis/ai_verdict.py: "90%" / NaN confidence, dict findings, string evidence; Microsoft-trusted file
+    capped at SUSPICIOUS; subtype; score lifted into the raised band.  analysis/full_report.py: blocker text.
+  Unpacking / decryption (static, nothing executed)
+  - analysis/ciphers.py (new): AES (ECB/CBC/CTR/CFB/OFB), ChaCha20, Salsa20, XTEA/TEA, aPLib, LZMA, bz2, take_skip.
+  - analysis/layers.py (new): layer peeler (carve / decompress / decode / decrypt with keys found in the file,
+    IOC extraction per layer, reproducible recipe chains); carves kept only when they validate;
+    Authenticode PKI and XML-namespace URLs not reported.
+  - analysis/local_unpack.py (new): Binary Triage peel + rule-pack rescan of the layers (token-free).
+  - plugin.py: _local_unpack() in _build_triage (cached per sample; signed / installer files informational);
+    verified input path; triage seed stamp; auto-analysis guard; MFF_WRITE delivery; runtime limits;
+    reserve_ok output tokens; update_rules fp_dirs.
+  - analysis/recipes.py: new cipher / decompression ops, peel_layers_at tool, 4 MiB input, output description.
+  - analysis/deobfuscation.py: 64 MiB stream limits for rc4 / inflate / lznt1 (was 64 KiB in / 1 MiB out);
+    register names not immediates; stack-string fix.  deobfuscation_fixes.py: REX prefixes.
+  - analysis/computed_xor.py: string ops; unmodelled memory writes.  analysis/obfuscation.py: JSON errors.
+  - prompts/obfuscation.md: new ops and an AES-CBC example.
+  YARA / IOC / core
+  - analysis/rule_pack.py, yara_rule.py, core/yara_tool.py, core/rule_update.py, analysis/iocs.py,
+    callflow.py, wallets.py, sweep.py; core/agent.py, budget.py, changes.py; llm/chatgpt.py, gemini.py,
+    metered.py; ida/code_reader.py.
+  Tests: tests\test_ai_verdict_raise.py, test_sideload_foreign_exports.py, test_ciphers.py, test_layers.py,
+  test_local_engine.py.
+  - 2026-12-25 plugin.py: Report sample metadata and the Binary Triage YARA build use the SHA-256-verified input path (a replaced file on disk shows 'Unavailable' instead of the wrong hashes). tests\test_ai_verdict_raise.py: +14 parse_response / apply cases (22 total).
+  - 2026-12-25 analysis/ciphers.py: find_aes_schedules() (expanded AES-128/256 tables, both word orders, any start
+    round, inverted to the key). analysis/layers.py: stack_keys() / file_keys() (stack-built keys + adjacent nonces,
+    collected from every PE / shellcode layer, PeelResult.recovered_keys), nonce-aware AES-CTR / ChaCha20 trials,
+    destuff_stride() byte-stuffing detection (sections and data layers -> take_skip layers).
+    analysis/local_unpack.py: recovered keys and de-stuffed layers in the Triage lines.
+    Tests: tests\test_layers.py 35 checks (+12).
+  - 2026-12-25 VERSION 1.6.0. Claude Code provider rebuilt (the installed 1.5.0 build had it; the release
+    copy replaced that install): llm/claude_code_cli.py (new: headless tool-less `claude -p`, auth status,
+    sign-in, cancel, shutdown of processes it started), core/config.py (claude_code provider,
+    claude_code_model / claude_code_path; unknown settings keys ignored with a note instead of raising),
+    llm/factory.py (ClaudeCodeProvider), plugin.py (start() always loads - bad settings fall back to defaults;
+    Settings sign-in / re-check / status / cancel; shutdown), ida/ui.py (Settings rows as in the old build).
+    Tests: tests\test_config_provider.py (19 checks).
+  - 2026-12-25 Claude Code sign-out: llm/claude_code_cli.py sign_out(); plugin.py sign_out_claude_code;
+    ida/ui.py Settings "Sign out" button (confirmation: signs out every Claude Code session).
+  - 2026-12-25 YARA quality gate + Refine with AI: analysis/yara_harden.py (new: clean-file scan, probe scan,
+    narrowing, weaknesses, refine request / parse / apply), core/yara_tool.py (scan_clean, default_clean_dirs),
+    analysis/yara_rule.py (anchor clauses, strings_needed, quality / weaknesses / refined_by_ai, PE-boilerplate
+    string filter), plugin.py (_harden_yara, refine_yara_with_ai), ida/ui.py (YARA tab Refine with AI),
+    prompts/yara_refine.md (new). Tests: tests\test_yara_harden.py (37 checks).
+  - 2026-12-25 .NET verdicts: analysis/dotnet_meta.py (new; same reader as engine\analysis\dotnet_meta.py plus
+    native-body and Load(byte[]) signature detection), analysis/dotnet_assess.py (new: IL behaviour rules),
+    analysis/verdict.py (dotnet_assessment / dotnet_code_visible; .NET evidence, clean-managed-code mitigation,
+    payload_hidden_reason only for unreadable IL), analysis/ai_verdict.py (dotnet_code facts),
+    analysis/pe_static.py (.NET hint text), analysis/pup_catalog.py (PUP/Riskware-ECUTuning),
+    analysis/behaviour.py (C2 "panel" names narrowed). __init__.py version 1.6.0.
+    Tests: tests\test_dotnet_assess.py (23 checks; 4,668 clean assemblies: 0 strong findings).
+  - 2026-12-25 malnex only (the plugin is unchanged): analysis/rule_pack.py (RuleHit.technique, names_family), analysis/verdict.py,
+    analysis/justification.py: a rule for a technique or one sample is reported as "known malicious code", never as a family.
+    Tests: tests\test_rule_names.py.
+  - 2026-12-25 AI fixes (also applied to the original plugin 1.6.0 at the user's request, .bak beside each file): analysis/ai_verdict.py (_evidence_valid: a line citing an address or quote that is
+    not in the file is refused), llm/claude_code_cli.py (_usage: cached input tokens count toward the budget).
