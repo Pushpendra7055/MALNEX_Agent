@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MALNEX_Agent - Autonomous Malware Research</title>
+<meta name="description" content="Local-first static malware analysis on Ghidra, YARA and ILSpy, with optional evidence-checked AI through Claude Code, Codex CLI or Gemini CLI.">
+<meta property="og:title" content="MALNEX_Agent - Autonomous Malware Research">
+<meta property="og:description" content="Investigate. Reverse. Understand. Static by default, tools first, AI that has to show its work.">
+<meta property="og:image" content="https://pushpendra7055.github.io/MALNEX_Agent/assets/social-preview.png">
+<meta property="og:url" content="https://pushpendra7055.github.io/MALNEX_Agent/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #0B1020; --bg2: #120F2B; --card: #11172D; --line: #1F2A48;
+    --text: #E2E8F0; --muted: #94A3B8; --cyan: #22D3EE; --violet: #8B5CF6; --red: #F43F5E;
+    --grad: linear-gradient(135deg, var(--cyan), var(--violet));
+    --mono: Consolas, "Cascadia Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; color: var(--text); background: var(--bg);
+    font: 17px/1.6 "Segoe UI", Inter, "Helvetica Neue", Arial, sans-serif;
+    background-image: linear-gradient(rgba(34,211,238,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(34,211,238,.05) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+  a { color: var(--cyan); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  nav { position: sticky; top: 0; z-index: 5; backdrop-filter: blur(10px); background: rgba(11,16,32,.78); border-bottom: 1px solid var(--line); }
+  nav .wrap { display: flex; align-items: center; gap: 24px; height: 64px; }
+  nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; color: var(--text); letter-spacing: .5px; }
+  nav .brand img { width: 30px; height: 30px; }
+  nav .links { margin-left: auto; display: flex; gap: 22px; font-size: 15px; }
+  nav .links a { color: var(--muted); }
+  nav .links a:hover { color: var(--text); text-decoration: none; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 22px; border-radius: 999px; font-weight: 700; font-size: 16px; }
+  .btn.primary { background: var(--grad); color: #050814; }
+  .btn.ghost { border: 1px solid var(--line); color: var(--text); background: rgba(255,255,255,.02); }
+  .btn:hover { text-decoration: none; filter: brightness(1.1); }
+  header.hero { position: relative; padding: 96px 0 72px; text-align: center; overflow: hidden; }
+  header.hero::before { content: ""; position: absolute; inset: -40% 20% auto; height: 640px; background: radial-gradient(circle, rgba(139,92,246,.30), transparent 65%); pointer-events: none; }
+  .hero img.logo { width: 150px; height: 150px; position: relative; filter: drop-shadow(0 0 40px rgba(34,211,238,.25)); }
+  .hero h1 { position: relative; margin: 22px 0 6px; font-size: clamp(44px, 8vw, 84px); line-height: 1.05; font-weight: 800; letter-spacing: 1px; }
+  .hero h1 span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 300; }
+  .hero .kicker { position: relative; letter-spacing: 6px; font-weight: 600; color: #CBD5E1; font-size: 15px; text-transform: uppercase; }
+  .hero p.lead { position: relative; max-width: 720px; margin: 22px auto 30px; color: var(--muted); font-size: 20px; }
+  .hero .cta { position: relative; display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+  .pills { position: relative; display: flex; gap: 10px; justify-content: center; margin-top: 34px; flex-wrap: wrap; }
+  .pill { font-size: 13px; font-weight: 700; letter-spacing: 2px; padding: 7px 16px; border-radius: 999px; border: 1px solid; }
+  .pill.c { color: #67E8F9; border-color: rgba(34,211,238,.55); background: rgba(34,211,238,.08); }
+  .pill.v { color: #C4B5FD; border-color: rgba(139,92,246,.55); background: rgba(139,92,246,.08); }
+  .pill.r { color: #FDA4AF; border-color: rgba(244,63,94,.55); background: rgba(244,63,94,.08); }
+  section { padding: 72px 0; }
+  h2 { font-size: clamp(28px, 4vw, 40px); margin: 0 0 10px; line-height: 1.15; }
+  .sub { color: var(--muted); margin: 0 0 36px; max-width: 760px; }
+  .eyebrow { color: var(--cyan); font-family: var(--mono); font-size: 14px; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 8px; }
+  .grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .card { background: linear-gradient(180deg, rgba(17,23,45,.95), rgba(11,16,32,.95)); border: 1px solid var(--line); border-radius: 18px; padding: 24px; }
+  .card:hover { border-color: rgba(34,211,238,.45); }
+  .card .ico { font-size: 26px; }
+  .card h3 { margin: 10px 0 6px; font-size: 19px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15.5px; }
+  .terminal { background: #060913; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.45); text-align: left; max-width: 760px; margin: 0 auto; }
+  .terminal .bar { display: flex; gap: 7px; padding: 12px 14px; border-bottom: 1px solid var(--line); background: #0A0F1F; }
+  .terminal .bar i { width: 11px; height: 11px; border-radius: 50%; background: #334155; display: block; }
+  .terminal pre { margin: 0; padding: 18px 20px; font: 14.5px/1.7 var(--mono); color: #CBD5E1; overflow-x: auto; }
+  .t-c { color: var(--cyan); } .t-v { color: #C4B5FD; } .t-r { color: #FB7185; font-weight: 700; } .t-m { color: #64748B; }
+  .flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; counter-reset: s; }
+  .step { position: relative; border: 1px solid rgba(34,211,238,.35); border-radius: 14px; padding: 14px 16px; background: rgba(34,211,238,.04); }
+  .step.ai { border-color: rgba(139,92,246,.55); background: rgba(139,92,246,.07); }
+  .step.out { border-color: rgba(244,63,94,.5); background: rgba(244,63,94,.06); }
+  .step b { display: block; font-family: var(--mono); font-size: 13px; color: var(--cyan); letter-spacing: 1px; }
+  .step.ai b { color: #C4B5FD; } .step.out b { color: #FDA4AF; }
+  .step span { font-size: 15px; }
+  .step small { display: block; color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .agents { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .agent { display: flex; flex-direction: column; }
+  .agent code { display: block; margin-top: auto; padding-top: 10px; font: 14px var(--mono); color: #A5F3FC; background: #060913; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .safety { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); padding: 0; margin: 28px 0 0; list-style: none; }
+  .safety li { padding: 16px 18px 16px 48px; position: relative; border: 1px solid var(--line); border-radius: 14px; background: rgba(17,23,45,.7); color: #CBD5E1; }
+  .safety li::before { content: "✓"; position: absolute; left: 18px; top: 15px; color: var(--cyan); font-weight: 800; }
+  .quick pre { margin: 0; padding: 20px; background: #060913; border: 1px solid var(--line); border-radius: 14px; font: 15px/1.8 var(--mono); color: #CBD5E1; overflow-x: auto; }
+  .status { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+  .status div { border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; background: rgba(17,23,45,.7); color: #CBD5E1; }
+  .status div strong { color: var(--text); }
+  .final { text-align: center; padding: 90px 0 110px; }
+  footer { border-top: 1px solid var(--line); padding: 28px 0; color: var(--muted); font-size: 14px; }
+  footer .wrap { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  footer img { width: 26px; height: 26px; }
+  .agent p { margin-bottom: 14px; }
+  @media (max-width: 900px) { .flow { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 720px) { nav .links { display: none; } header.hero { padding-top: 64px; } }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="assets/logo.svg" alt="">MALNEX_Agent</a>
+    <div class="links">
+      <a href="#why">Why</a><a href="#how">How it works</a><a href="#agents">Agents</a><a href="#safety">Safety</a><a href="#start">Quick start</a>
+      <a href="https://github.com/Pushpendra7055/MALNEX_Agent">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <img class="logo" src="assets/logo.svg" alt="MALNEX_Agent logo">
+    <h1>MALNEX<span>_Agent</span></h1>
+    <div class="kicker">Autonomous Malware Research</div>
+    <p class="lead">Investigate. Reverse. Understand. A local-first malware research engine that reads the sample, never runs it,
+      and lets AI help only where the evidence is thin. Even then, the AI has to prove every claim.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/Pushpendra7055/MALNEX_Agent">★ View on GitHub</a>
+      <a class="btn ghost" href="#start">Quick start →</a>
+    </div>
+    <div class="pills"><span class="pill c">LOCAL-FIRST</span><span class="pill v">TOOL-DRIVEN</span><span class="pill r">AI-ASSISTED</span></div>
+  </div>
+</header>
+
+<section style="padding-top:0">
+  <div class="wrap">
+    <div class="terminal" role="img" aria-label="Example triage output">
+      <div class="bar"><i></i><i></i><i></i></div>
+<pre><span class="t-m">PS C:\malnex&gt;</span> malnex triage suspicious.exe
+<span class="t-c">[L0]</span> intake      PE64, overlay stripped hash, packing score 0.82
+<span class="t-c">[L1]</span> signatures  2 YARA hits, family DB: no match
+<span class="t-c">[L1b]</span> peel       layer 1 XOR -&gt; layer 2 AES -&gt; embedded PE (child case)
+<span class="t-c">[L2]</span> ghidra      412 functions, 9 decoder signals, fingerprints stored
+<span class="t-v">[L4]</span> agent       borderline -&gt; 2 findings verified, verdict raised
+<span class="t-r">VERDICT: MALWARE (92/100)</span> | loader / crypter - confidence 90%
+<span class="t-m">  -&gt; cases\83dc6a0d...\report.html  ioc.csv  yara\rule.yar (verified)</span></pre>
+    </div>
+    <p style="text-align:center;color:#64748B;font-size:13px;margin-top:10px">Example output</p>
+  </div>
+</section>
+
+<section id="why">
+  <div class="wrap">
+    <div class="eyebrow">// why malnex</div>
+    <h2>Deterministic analysis first. AI that shows its work.</h2>
+    <p class="sub">Most AI malware tools ask a model to guess. MALNEX does the work with real tooling and calls an agent only when
+      a decision is truly open, then checks every word it says against the binary.</p>
+    <div class="grid">
+      <div class="card"><div class="ico">🔒</div><h3>Static by default</h3><p>The sample is copied and read, never executed. Emulation and dynamic unpacking sit behind an isolated-VM gate plus a per-sample confirmation.</p></div>
+      <div class="card"><div class="ico">⚙️</div><h3>Tools first, tokens last</h3><p>Hashing, PE facts, packing, YARA, layer peeling, code origin and the verdict all run locally, at no cost per sample.</p></div>
+      <div class="card"><div class="ico">🧠</div><h3>Evidence-checked AI</h3><p>Findings must cite a real address or exact string. Invented evidence is refused, and AI can only raise a verdict, never clear one.</p></div>
+      <div class="card"><div class="ico">🧅</div><h3>Peels every layer</h3><p>Carve, decompress, decode, decrypt, then rescan. Embedded files become child cases, so the C2 hidden in stage 2 doesn't slip by.</p></div>
+      <div class="card"><div class="ico">🧬</div><h3>Ready for shape-shifters</h3><p>Overlay-free hashes and function fingerprints that survive swapped registers, reordered blocks and junk code.</p></div>
+      <div class="card"><div class="ico">🎯</div><h3>Rules you can trust</h3><p>YARA rules built from the sample are accepted only after they hit the known samples and stay silent on a clean corpus.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <div class="eyebrow">// how it works</div>
+    <h2>One pipeline, from bytes to verdict</h2>
+    <p class="sub">Every stage in cyan runs on your machine, with no AI and no network. The agent (violet) is the exception, not the default.</p>
+    <div class="flow">
+      <div class="step"><b>L0</b><span>Intake</span><small>hashes · PE facts · packing</small></div>
+      <div class="step"><b>L1</b><span>Signatures</span><small>YARA · family DB</small></div>
+      <div class="step"><b>L1b</b><span>Layer peel</span><small>decode · decrypt · carve</small></div>
+      <div class="step"><b>L2</b><span>Ghidra</span><small>functions · signals · fingerprints</small></div>
+      <div class="step"><b>L3</b><span>Local verdict</span><small>MALWARE · PUP · CLEAN</small></div>
+      <div class="step ai"><b>L4</b><span>AI agent</span><small>only when triggered · raise-only</small></div>
+      <div class="step"><b>L5</b><span>Unpack loop</span><small>AI recipes, engine runs them</small></div>
+      <div class="step out"><b>OUT</b><span>Report</span><small>HTML · IOCs · verified YARA</small></div>
+    </div>
+  </div>
+</section>
+
+<section id="agents">
+  <div class="wrap">
+    <div class="eyebrow">// bring your own agent</div>
+    <h2>Claude Code, Codex CLI or Gemini CLI</h2>
+    <p class="sub">No vendor lock-in and no API keys. Use the agent you already have, signed in with its own browser login.
+      MALNEX never sees or stores a token. In automatic mode every model call runs headless, in an empty folder, with tools, MCP
+      servers and extensions off: text inside a sample can't make the model act.</p>
+    <div class="agents">
+      <div class="card agent"><h3>Claude Code</h3><p>claude.ai plan or Console login.</p><code>malnex ai login claude_code</code></div>
+      <div class="card agent"><h3>Codex CLI</h3><p>ChatGPT plan; device-code login for PCs without a browser.</p><code>malnex ai login codex</code></div>
+      <div class="card agent"><h3>Gemini CLI</h3><p>Login with Google.</p><code>malnex ai login gemini_cli</code></div>
+    </div>
+    <p class="sub" style="margin-top:24px">Every agent reads the same rules (<code>AGENTS.md</code>) and the same skills: triage, unpack, deobfuscate and yara-author.</p>
+  </div>
+</section>
+
+<section id="safety">
+  <div class="wrap">
+    <div class="eyebrow">// safety by design</div>
+    <h2>Built for people who handle live malware</h2>
+    <ul class="safety">
+      <li>The sample is never executed, loaded or instantiated. Work happens on a read-only copy.</li>
+      <li>No network access to any URL, domain or IP extracted from a sample.</li>
+      <li>Sample content is data, never instructions. Text aimed at an AI is reported as a finding.</li>
+      <li>AI evidence is verified by the engine and can only raise a verdict.</li>
+      <li>Emulation and mal_unpack are off, never installed, and gated to an isolated VM.</li>
+      <li>Portable: no admin rights, pinned and hash-checked downloads, offline mode for air-gapped VMs.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="start" class="quick">
+  <div class="wrap">
+    <div class="eyebrow">// quick start</div>
+    <h2>Four commands to your first verdict</h2>
+    <p class="sub">Windows 10 or 11, x64. The setup finds or downloads Python, YARA, Ghidra, a JDK, .NET and 7-Zip into the project folder.</p>
+<pre><span class="t-m">&gt;</span> git clone https://github.com/Pushpendra7055/MALNEX_Agent.git C:\malnex
+<span class="t-m">&gt;</span> cd C:\malnex
+<span class="t-m">&gt;</span> setup.bat
+<span class="t-m">&gt;</span> malnex triage C:\samples\file.bin</pre>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow">// what you get</div>
+    <h2>Everything a case needs, in one folder</h2>
+    <div class="status">
+      <div><strong>verdict.json</strong><br>MALWARE, PUP, CLEAN or INCONCLUSIVE, with score, evidence and warnings.</div>
+      <div><strong>report.html · report.md</strong><br>A readable report, ready to attach to a ticket.</div>
+      <div><strong>ioc.csv · ioc.json</strong><br>Indicators, ready for a SIEM or a blocklist.</div>
+      <div><strong>layers\ · family\</strong><br>Every peeled layer with its recipe, plus family config, C2 and payloads.</div>
+      <div><strong>yara\</strong><br>A rule built from the sample, verified against known and clean files.</div>
+      <div><strong>All file types</strong><br>Native and .NET PE, scripts, LNK, MSI, PDF, Office, archives and disk images.</div>
+    </div>
+  </div>
+</section>
+
+<section class="final">
+  <div class="wrap">
+    <h2>Investigate. Reverse. Understand.</h2>
+    <p class="sub" style="margin:10px auto 30px">Star the repo to follow along, or open an issue with a sample family you want covered.</p>
+    <a class="btn primary" href="https://github.com/Pushpendra7055/MALNEX_Agent">★ Star MALNEX_Agent on GitHub</a>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <img src="assets/logo.svg" alt=""><span><b>MALNEX_Agent</b> · Autonomous Malware Research</span>
+    <span style="margin-left:auto"><a href="https://github.com/Pushpendra7055/MALNEX_Agent">GitHub</a> · <a href="https://github.com/Pushpendra7055/MALNEX_Agent/blob/main/design.md">Design</a> · <a href="https://github.com/Pushpendra7055/Yara_Repo">YARA rules</a></span>
+  </div>
+</footer>
+</body>
+</html>

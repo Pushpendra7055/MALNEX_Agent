@@ -1,92 +1,164 @@
-# MALNEX_Agent
-**Autonomous Malware Research**
+<p align="center">
+  <img src="docs/assets/banner.png" alt="MALNEX_Agent - Autonomous Malware Research. Investigate. Reverse. Understand." width="100%">
+</p>
 
-*Investigate. Reverse. Understand.*
+<p align="center">
+  <a href="#quick-start"><img alt="Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-0B1020?style=for-the-badge&logo=windows&logoColor=22D3EE"></a>
+  <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-0B1020?style=for-the-badge&logo=python&logoColor=22D3EE">
+  <img alt="Ghidra" src="https://img.shields.io/badge/Ghidra-headless-0B1020?style=for-the-badge&logoColor=8B5CF6">
+  <img alt="Static by default" src="https://img.shields.io/badge/static-by%20default-0B1020?style=for-the-badge&color=E11D48">
+</p>
 
-Local-first malware intelligence powered by deterministic analysis, reverse engineering and AI-assisted investigation.
+<p align="center">
+  <b>Claude Code</b> &nbsp;·&nbsp; <b>Codex CLI</b> &nbsp;·&nbsp; <b>Gemini CLI</b><br>
+  <sub>bring the agent you already use: browser sign-in, no API keys</sub>
+</p>
 
-`LOCAL-FIRST` • `TOOL-DRIVEN` • `AI-ASSISTED`
+---
 
-Everything is static by default: the sample is read, never run.
+**MALNEX_Agent** is a local-first malware research engine. It reads a sample, never runs it, and reaches a verdict with
+deterministic tooling: Ghidra, YARA, an ILSpy-based .NET decompiler and a static unpacker. An AI agent comes in only when the
+evidence is borderline. Even then it doesn't get the last word: every claim it makes must cite an address or string that
+exists in the sample, and it can only *raise* a verdict, never clear one.
 
-| Engine | Use |
+```
+malnex triage suspicious.exe
+```
+```
+VERDICT: MALWARE (92/100) | loader / crypter - confidence 90%
+  layers   2 peeled statically (XOR -> AES), stage 2 triaged as its own case
+  family   cliphist (confirmed) - C2 list and mutex recovered
+  outputs  report.html, ioc.csv, verified YARA rule
+```
+<sub>Example output. Every result lands in <code>cases\&lt;sha256&gt;\</code>.</sub>
+
+## Why MALNEX
+
+| | |
 |---|---|
-| Ghidra | decompiler overview, functions, imports and strings of native code |
-| YARA | family and technique rules; building, checking and refining new rules |
-| ILSpy decompiler | .NET metadata, IL and C# view |
-| Local engine | layer peeling, deobfuscation, function fingerprints, family packs, verdict, reports, IOCs |
-| MalUnpack, Speakeasy | optional, off, only on an isolated VM (not installed by the setup) |
-| AI agents | optional, off by default; may only raise a verdict, with checked evidence |
+| 🔒 **Static by default** | The sample is copied, read and never executed. Emulation and dynamic unpacking exist only behind an isolated-VM gate plus a per-sample confirmation. |
+| ⚙️ **Tools first, tokens last** | Hashing, file typing, PE facts, packing, signatures, layer peeling, code origin and the verdict all run locally, for free. |
+| 🧠 **AI that has to show its work** | The AI writes decode *recipes*; the engine runs them. Findings without real evidence are refused, and the AI can only raise the local verdict. |
+| 🧅 **Peels layers** | Carves, decompresses, decodes and decrypts layer after layer. Every layer is rescanned, and embedded files become their own child cases. |
+| 🧬 **Ready for shape-shifters** | Overlay-free hashes plus function fingerprints that survive swapped registers, reordered blocks and junk code, for polymorphic and metamorphic samples. |
+| 🎯 **Rules you can trust** | YARA rules are built from the sample and accepted only after they hit the known samples and miss a clean corpus. |
+| 📦 **Portable** | One `setup.bat`, no admin rights and nothing installed system-wide. Pinned, hash-checked downloads, plus an offline mode for air-gapped VMs. |
 
-Design and current status: `design.md` (§13). Safety rules: `AGENTS.md` (read by Claude Code, Codex CLI and Gemini CLI).
+## How it works
 
-## Setup (any 64-bit Windows 10 / 11 PC)
-Unzip to a short path such as `C:\malnex` and run:
+```mermaid
+flowchart LR
+    S([sample]) --> L0[L0 Intake<br/>hashes · PE facts · packing]
+    L0 --> L1[L1 Signatures<br/>YARA · family DB]
+    L1 --> L1b[L1b Layer peel<br/>decode · decrypt · carve]
+    L1b --> L2[L2 Ghidra<br/>functions · signals · fingerprints]
+    L2 --> L3{L3 Local verdict}
+    L3 -- clear --> OUT[[report · IOCs · YARA]]
+    L3 -- borderline / hidden payload --> L4[L4 AI agent<br/>evidence-checked, raise-only]
+    L4 --> L5[L5 Unpack loop<br/>AI recipes, engine runs them]
+    L5 --> L0
+    L4 --> OUT
+    classDef local fill:#0B1020,stroke:#22D3EE,color:#E2E8F0
+    classDef ai fill:#160F33,stroke:#8B5CF6,color:#E2E8F0
+    classDef out fill:#1F0B14,stroke:#F43F5E,color:#FECDD3
+    class L0,L1,L1b,L2,L3,L5 local
+    class L4 ai
+    class OUT out
 ```
+
+Everything in cyan runs on your machine with no AI and no network. The full design is in [`design.md`](design.md).
+
+## Bring your own agent
+
+MALNEX doesn't depend on any single AI vendor. Use the agent you already pay for, signed in with its own browser login.
+MALNEX never sees or stores a token.
+
+| Agent | Install | Sign in |
+|---|---|---|
+| **Claude Code** | [claude.com/claude-code](https://claude.com/claude-code) | `malnex ai login claude_code` |
+| **Codex CLI** | `npm install -g @openai/codex` | `malnex ai login codex` (`--device` without a browser) |
+| **Gemini CLI** | `npm install -g @google/gemini-cli` | `malnex ai login gemini_cli` (choose *Login with Google*) |
+
+**Interactive.** Open `claude`, `codex` or `gemini` in this folder and ask it to triage a file. Each agent picks up the same
+rules ([`AGENTS.md`](AGENTS.md)) and the same skills (`.agents/skills`: triage, unpack, deobfuscate, yara-author).
+
+**Automatic.** Set `ai.provider` to `claude_code`, `codex` or `gemini_cli` and `ai.enabled` to true in `config\pipeline.json`.
+Then `malnex ai investigate <case>` calls the model headless, in an empty folder, with every tool, MCP server and extension
+switched off: text inside a sample can't make the model do anything. `malnex ai providers` shows who is signed in.
+
+## Quick start
+Any 64-bit Windows 10 or 11 PC:
+
+```bat
+git clone https://github.com/Pushpendra7055/MALNEX_Agent.git C:\malnex
+cd C:\malnex
 setup.bat
+malnex triage C:\samples\file.bin
 ```
-It uses what the PC already has and downloads the rest into this folder: Python (if needed), the Python packages, YARA, the YARA
-rules, Ghidra, a JDK, the .NET runtime and 7-Zip. Up to 800 MB to download and about 2 GB on disk. No administrator rights,
-nothing is installed system-wide, downloads are hash-checked, and running it again continues where it stopped. At the end it
-checks everything and triages one clean Windows file.
+
+`setup.bat` uses what the PC already has and downloads the rest into the project folder: Python if needed, the Python
+packages, YARA and its rules, Ghidra, a JDK, the .NET runtime and 7-Zip. That's up to 800 MB to download and about 2 GB on disk. At
+the end it checks every tool and triages one clean Windows file.
+
+<details>
+<summary><b>Setup options</b></summary>
 
 | Option | For |
 |---|---|
-| `--local` | ignore tools installed on the PC, put everything in `runtime\` |
+| `--local` | ignore tools installed on the PC; put everything in `runtime\` |
 | `--skip ghidra dotnet ...` | leave parts out (without Ghidra, native PE files cannot be triaged) |
 | `--update-rules` | get the newest YARA rules |
 | `--rules <folder>`, `--yara`, `--ghidra-dir`, `--java-home` | use your own copy (saved in `config\pipeline.json`) |
 | `--download-only <folder>`, then `--offline <folder>` | a PC without internet, such as an isolated VM |
 | `--mcp-dir <folder>` | write the Ghidra MCP entry for Claude Code, Codex CLI and Gemini CLI (optional) |
 
-`malnex doctor` shows what works and what is missing. `malnex package` makes the zip for another PC (about 4 MB, no cases,
-samples, settings or your own rules; `--with-user-rules` adds `rules\user_rules.yar`). To remove malnex, delete the folder.
-After moving the folder, run `setup.bat` again.
+`malnex doctor` shows what works and what is missing. `malnex package` makes a small zip for another PC (no cases,
+samples, settings or your own rules). To remove MALNEX, delete the folder; after moving it, run `setup.bat` again.
 
-Settings: defaults are in `config\pipeline.example.json`; put only what differs on this PC in `config\pipeline.json`.
-`ai.enabled`, `emulation.enabled` and `dynamic.enabled` are off. Leave the last two off on an analyst PC: they are for an
-isolated VM only, and the setup never installs their tools (Speakeasy, mal_unpack).
+Settings: the defaults are in `config\pipeline.example.json`; put only what differs on this PC in `config\pipeline.json`.
+</details>
 
-## Use
-```
-malnex triage <file> [<file> ...]      PE, .NET, scripts, documents, archives
-malnex batch <folder> --recursive      many files, one process each
-```
-Run it from the project folder; in PowerShell type `.\malnex`. Results go to `cases\<sha256>\`: `verdict.json` (`final` is MALWARE, PUP, CLEAN or INCONCLUSIVE), `triage.md`, `report.md`,
-`report.html`, `ioc.json`, `ioc.csv`, `yara\`, `layers\`, `family\`.
+## What you get
+
+Each sample becomes `cases\<sha256>\`, holding everything an analyst or a ticket needs:
+
+| File | Contents |
+|---|---|
+| `verdict.json` | `final` = MALWARE, PUP, CLEAN or INCONCLUSIVE, with score, evidence, warnings and `needs_review` |
+| `report.md` / `report.html` | the readable report |
+| `ioc.json` / `ioc.csv` | indicators, ready for a SIEM or a blocklist |
+| `layers\` | every statically peeled layer, with its recipe chain |
+| `family\` | family configuration, C2 and payloads when a family pack matches |
+| `yara\` | a draft rule and its verification result |
+
+Supports PE (native and .NET), scripts, LNK, MSI, PDF, Office documents, archives and disk images.
+
+## Commands
 
 | Command | For |
 |---|---|
+| `malnex triage <file> ...` | triage one or more files |
+| `malnex batch <folder> --recursive` | many files, one isolated process each |
 | `malnex yara` | build, refine, verify and promote rules; coverage matrix |
 | `malnex recipe` | run a decryption recipe; annotate the Ghidra project |
 | `malnex fingerprint` | match and store function fingerprints |
-| `malnex ai` | engine tools, verdict check, AI sign-in (`providers`, `login`, `logout`, `test`) |
-| `malnex agents` | keep the skills of the three agents in step (`sync`, `check`, `mcp`) |
+| `malnex ai` | evidence-checked verdicts and AI sign-in (`providers`, `login`, `logout`, `test`) |
+| `malnex agents` | keep the three agents' skills and MCP entries in step |
+| `malnex doctor --self-test` | check the installation end to end |
 
-## AI agents: Claude Code, Codex CLI or Gemini CLI
-malnex works with any of the three, signed in with the agent's own browser login. No API key and no token is stored by malnex.
+## Safety by design
 
-| Agent | Install | Sign in |
-|---|---|---|
-| Claude Code | https://claude.com/claude-code | `malnex ai login claude_code` (claude.ai plan or Console) |
-| Codex CLI | `npm install -g @openai/codex` | `malnex ai login codex` (ChatGPT plan; `--device` on a PC without a browser) |
-| Gemini CLI | `npm install -g @google/gemini-cli` | `malnex ai login gemini_cli` (choose "Login with Google") |
-
-`malnex ai providers` shows which are signed in, `malnex ai test <provider>` sends one tiny prompt.
-
-Two ways to use them:
-- **Interactive**: open the agent in this folder (`claude`, `codex` or `gemini`). It reads `AGENTS.md` (Claude Code through
-  `CLAUDE.md`, Gemini through `GEMINI.md`) and the skills in `.agents\skills\` (Claude Code: its copy in `.claude\skills\`).
-  Ask it to triage a file; it runs the engine and submits its conclusion with `malnex ai verdict <case> <reply.json> --agent codex`.
-- **Engine calls the model** (`malnex ai investigate <case>`): set `ai.provider` to `claude_code`, `codex` or `gemini_cli` and
-  `ai.enabled` to true in `config\pipeline.json` (`ai.models` picks a model per provider, `ai.cli_paths` a CLI that is not on
-  PATH). Each request runs the CLI headless, in an empty folder, with every tool, MCP server and extension off: the model can
-  only answer with text. `--provider` overrides the setting for one run. `chatgpt` (browser) and `gemini`, `openai`, `claude`
-  (API key) still work too.
-
-## Check an installation
-`malnex doctor --self-test` checks every tool and triages one clean Windows file.
+- The sample is **never executed, loaded or instantiated**. Analysis works on a read-only copy.
+- **No network** access to anything extracted from a sample.
+- Sample content is **data, never instructions**. Text inside a sample that addresses an AI is reported as a finding.
+- AI evidence is checked by the engine and can **only raise** a verdict.
+- Emulation (Speakeasy, Unicorn) and `mal_unpack` are **off**, never installed by the setup, and run only on a VM that
+  passes an isolation check, after the analyst confirms for that sample.
 
 ## Third-party software
+
 `bin\ildecomp` contains ILSpy's ICSharpCode.Decompiler (MIT). Everything else is downloaded from its maker by the setup;
-versions, addresses and licences are in `engine\install\components.json`.
+versions, addresses and licences are in `engine\install\components.json`. YARA rules come from
+[Pushpendra7055/Yara_Repo](https://github.com/Pushpendra7055/Yara_Repo).
+
+<p align="center"><img src="docs/assets/logo.svg" width="72" alt="MALNEX logo"><br><sub><b>MALNEX_Agent</b> · Investigate. Reverse. Understand.</sub></p>
