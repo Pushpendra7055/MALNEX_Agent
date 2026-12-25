@@ -83,3 +83,6 @@ Local changes:
     stale_note), analysis/verdict.py (a YARA-Forge malware rule with score >= 80 scores like a Malpedia auto rule; trait and
     hunting rules are reported only), core/rule_update.py (update_yaraforge, update_yara_repo, update_all), analysis/binary_triage.py
     and analysis/full_report.py (hit_kind labels). The plugin also got the technique / names_family change from here.
+  - 2026-12-25 synced with the plugin 1.8.1: core/rule_update.py (Yara_Repo is read from its main branch, so every push
+    arrives with the next update; user_rules.yar takes the repo's version of a rule it shares, keeps rules only on this PC
+    and adds new ones; a file whose rules moved into user_rules.yar, or that the repo deleted, is set aside as .bak).

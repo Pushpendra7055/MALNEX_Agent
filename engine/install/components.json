@@ -37,9 +37,9 @@
     "sha512": "49d59abed15d08c1369a9b8b4441dc472ef95a915d38c0c1090d0b2d6b5fa9e430cf4e6a410629afeab54dac4b3b0d102ebcdc07ae3930f5954dcf8fe0c30858"
   },
   "rules": {
-    "version": "Yara_rules", "mb": 2, "file": "yara_rules.zip", "licence": "MIT; Malpedia rules carry their own licence",
-    "url": "https://github.com/Pushpendra7055/Yara_Repo/archive/refs/tags/Yara_rules.zip",
-    "note": "No fixed hash, because the tag moves when the rules are updated. Only .yar text is taken, never the exe, and every file must compile. Its malpedia_win.yar is used only when Malpedia cannot be reached."
+    "version": "main", "mb": 5, "file": "yara_repo_main.zip", "licence": "MIT; Malpedia rules carry their own licence",
+    "url": "https://github.com/Pushpendra7055/Yara_Repo/archive/refs/heads/main.zip",
+    "note": "The main branch, so every rule pushed to the repo arrives with the next update. No fixed hash, because it changes with every push. Only .yar text is taken, never the exe, and every file must compile. Its malpedia_win.yar is used only when Malpedia cannot be reached."
   },
   "malpedia": {
     "version": "latest", "mb": 4, "file": "malpedia_tlp_white.zip", "licence": "rules: their own licence (mostly DRL 1.1); site CC BY-NC-SA 3.0",
