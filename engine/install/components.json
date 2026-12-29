@@ -36,6 +36,40 @@
     "url": "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-win-x64.zip",
     "sha512": "49d59abed15d08c1369a9b8b4441dc472ef95a915d38c0c1090d0b2d6b5fa9e430cf4e6a410629afeab54dac4b3b0d102ebcdc07ae3930f5954dcf8fe0c30858"
   },
+  "de4dot": {
+    "version": "cex-4.0.0", "mb": 3, "file": "de4dot-cex.zip", "licence": "GPL-3.0",
+    "url": "https://github.com/ViRb3/de4dot-cex/releases/download/v4.0.0/de4dot-cex.zip",
+    "sha256": "c726cbd18b894ca63b7f6a565c6c86ef512b96e68119c6502cdf64a51f6a1c78",
+    "note": "de4dot with ConfuserEx support (archived upstream; the release publishes no hash, so this one was taken when it was pinned). The AssemblyServer*.exe helpers, which load and run a sample's own code, are never unpacked: only static deobfuscation and emulated string decryption are possible."
+  },
+  "pyinstxtractor": {
+    "version": "2.0-815d31c", "mb": 1, "file": "pyinstxtractor.py", "licence": "GPL-3.0",
+    "url": "https://raw.githubusercontent.com/extremecoders-re/pyinstxtractor/815d31cf26bc71e62f851b2e549452e7b7c9dd98/pyinstxtractor.py",
+    "sha256": "94e0b6c9d5151bbeefc7e7452e96e24b396c2dbfcb0348e5f12c4c0865fefe58",
+    "note": "PyInstaller extractor (PyInstaller 2.0 - 6.19), pinned to a commit. Run as a separate python -I process; it reads the archive and never imports or runs the bundled code. pycdc/pycdas (bytecode decompiler) have no Windows release: set their paths in config\\pipeline.json (tools.pycdc, tools.pycdas) when you have them."
+  },
+  "pyarmor_1shot": {
+    "version": "0.4.0", "mb": 1, "file": "pyarmor-1shot-v0.4.0-windows-x86_64.zip", "licence": "GPL-3.0",
+    "url": "https://github.com/Lil-House/Pyarmor-Static-Unpack-1shot/releases/download/v0.4.0/pyarmor-1shot-v0.4.0-windows-x86_64.zip",
+    "sha256": "a45e7e51cea0ded3158ca287b4f00c154b125039479b908aa2ba02d27b4a5205",
+    "note": "Static PyArmor 8.0 - 9.3 unpacker (no execution): reads the armored data and the pyarmor_runtime file as bytes, then disassembles / decompiles with its own pycdc build. Needs pycryptodome (in requirements.txt)."
+  },
+  "flirt_sigs_msvc_rtf": {
+    "version": "capa-v10.0.0", "mb": 5, "file": "1_flare_msvc_rtf_32_64.sig", "licence": "Apache-2.0",
+    "url": "https://raw.githubusercontent.com/mandiant/capa/v10.0.0/sigs/1_flare_msvc_rtf_32_64.sig",
+    "sha256": "e0042918fa80d432a1914680816996ac397afc30b05d3161192f29de63e66e79",
+    "note": "FLIRT signatures from Mandiant capa (sigs\\, pinned to the v10.0.0 tag; the repo publishes no hash, so this one was taken when it was pinned). Installed in runtime\\sigs; engine\\analysis\\libid.py matches them with python-flirt to tell library code from author code."
+  },
+  "flirt_sigs_msvc_atlmfc": {
+    "version": "capa-v10.0.0", "mb": 8, "file": "2_flare_msvc_atlmfc_32_64.sig", "licence": "Apache-2.0",
+    "url": "https://raw.githubusercontent.com/mandiant/capa/v10.0.0/sigs/2_flare_msvc_atlmfc_32_64.sig",
+    "sha256": "c6f6084f1553f3a4a515bcefe7a72fe2b3564c8338c01fa9add1166276bf09f1"
+  },
+  "flirt_sigs_common_libs": {
+    "version": "capa-v10.0.0", "mb": 3, "file": "3_flare_common_libs.sig", "licence": "Apache-2.0",
+    "url": "https://raw.githubusercontent.com/mandiant/capa/v10.0.0/sigs/3_flare_common_libs.sig",
+    "sha256": "6fa7dda3ffb523d2f555348db47c67b9820a40153bfacd543c9ea02a1ecd83a8"
+  },
   "rules": {
     "version": "main", "mb": 5, "file": "yara_repo_main.zip", "licence": "MIT; Malpedia rules carry their own licence",
     "url": "https://github.com/Pushpendra7055/Yara_Repo/archive/refs/heads/main.zip",

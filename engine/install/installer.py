@@ -39,7 +39,8 @@ VENV = ROOT / ".venv"
 REQUIREMENTS = ROOT / "requirements.txt"
 MARKER = ".malnex-version"
 RULES_RECORD = "source.json"
-PARTS = ("packages", "yara", "rules", "7zip", "dotnet", "ghidra")
+PARTS = ("packages", "yara", "rules", "7zip", "dotnet", "de4dot", "pyinstxtractor", "pyarmor", "sigs", "ghidra")
+SIG_COMPONENTS = ("flirt_sigs_msvc_rtf", "flirt_sigs_msvc_atlmfc", "flirt_sigs_common_libs")
 MAX_ROOT_LENGTH = 100            # Ghidra's own paths need about 150 of Windows' 260 characters
 _print_lock = threading.Lock()
 
@@ -252,6 +253,60 @@ def install_dotnet(options: argparse.Namespace) -> str:
     return "installed in {0}".format(install_zip("dotnet", "dotnet", 0, options, "dotnet"))
 
 
+def install_de4dot(options: argparse.Namespace) -> str:
+    """de4dot-cex into runtime\\de4dot, without the AssemblyServer helpers (they execute the sample's code)."""
+    spec, target = COMPONENTS["de4dot"], RUNTIME / "de4dot"
+    if not installed(target, spec["version"]):
+        archive = fetch("de4dot", options.downloads, options.offline, "de4dot")
+        say("de4dot", "unpacking de4dot {0} (static parts only)".format(spec["version"]))
+        new = RUNTIME / "de4dot.new"
+        remove(new)
+        unzip(archive, new, 0, lambda name: not PurePosixPath(name.replace("\\", "/")).name.lower().startswith("assemblyserver")
+              and not name.lower().endswith(".pdb"))
+        if not (new / "de4dot-x64.exe").is_file():
+            raise SetupError("de4dot-x64.exe is missing from the download")
+        (new / MARKER).write_text(spec["version"], encoding="utf-8")
+        swap(new, target)
+    if any(target.rglob("AssemblyServer*")):
+        raise SetupError("de4dot's AssemblyServer helpers are present in {0}: remove them".format(target))
+    return "installed in {0} (static mode only)".format(target)
+
+
+def install_pyinstxtractor(options: argparse.Namespace) -> str:
+    spec, target = COMPONENTS["pyinstxtractor"], RUNTIME / "pyinstxtractor"
+    if not installed(target, spec["version"]):
+        script = fetch("pyinstxtractor", options.downloads, options.offline, "pyinstxtractor")
+        new = RUNTIME / "pyinstxtractor.new"
+        remove(new)
+        new.mkdir(parents=True)
+        shutil.copyfile(script, new / "pyinstxtractor.py")
+        (new / MARKER).write_text(spec["version"], encoding="utf-8")
+        swap(new, target)
+    return "installed in {0}".format(target)
+
+
+def install_sigs(options: argparse.Namespace) -> str:
+    """capa's FLIRT signatures (library identification, engine\\analysis\\libid.py) into runtime\\sigs."""
+    target = RUNTIME / "sigs"
+    version = " ".join(COMPONENTS[name]["version"] + ":" + COMPONENTS[name]["file"] for name in SIG_COMPONENTS)
+    if not installed(target, version):
+        new = RUNTIME / "sigs.new"
+        remove(new)
+        new.mkdir(parents=True)
+        for name in SIG_COMPONENTS:
+            shutil.copyfile(fetch(name, options.downloads, options.offline, "sigs"), new / COMPONENTS[name]["file"])
+        (new / MARKER).write_text(version, encoding="utf-8")
+        swap(new, target)
+    return "{0} signature files in {1}".format(len(SIG_COMPONENTS), target)
+
+
+def install_pyarmor(options: argparse.Namespace) -> str:
+    target = install_zip("pyarmor_1shot", "pyarmor1shot", 0, options, "pyarmor")
+    if not (target / "oneshot" / "shot.py").is_file() or not (target / "oneshot" / "pyarmor-1shot.exe").is_file():
+        raise SetupError("oneshot\\shot.py or pyarmor-1shot.exe missing from the download")
+    return "installed in {0}".format(target)
+
+
 def install_ghidra(options: argparse.Namespace) -> str:
     ghidra = existing("ghidra_install_dir", options)
     if ghidra and toolpaths.ghidra_version(Path(ghidra)).split(".")[0] != COMPONENTS["ghidra"]["version"].split(".")[0]:
@@ -306,11 +361,7 @@ def install_rules(options: argparse.Namespace, yara: str = "") -> str:
         raise SetupError("YARA is needed to check the rules")
     record_path = RULES / RULES_RECORD
     record = json.loads(record_path.read_text(encoding="utf-8")) if record_path.is_file() else {}
-    present = record.get("files") and all((RULES / name).is_file() for name in record["files"]) \
-        and all((RULES / pack).is_file() for pack in (MALPEDIA_PACK, FORGE_PACK))
-    if present and not options.update_rules and record.get("url") == COMPONENTS["rules"]["url"]:
-        return "{0} files already there ({1}); latest rules: malnex rules update".format(
-            len(record["files"]) + 2, record.get("date"))
+    # Every setup run gets the latest rules: there is no "already there" shortcut and no separate update command.
     packs = _latest_packs(options, yara)
     archive = fetch("rules", options.downloads, options.offline, "rules")
     work = RUNTIME / "rules.new"
@@ -343,8 +394,26 @@ def install_rules(options: argparse.Namespace, yara: str = "") -> str:
         if not kept:
             raise SetupError("no usable rule file in the download")
         RULES.mkdir(exist_ok=True)
-        for name, digest in kept.items():
+        for name, digest in list(kept.items()):
             target = RULES / name
+            if name.lower() == "user_rules.yar" and target.is_file():
+                # rules appended on this PC after AI analysis are kept: the refreshed file gets them back at its end
+                from engine.yara import user_rules
+
+                merged, names = user_rules.merge_local(
+                    (work / name).read_text(encoding="utf-8", errors="replace"),
+                    target.read_text(encoding="utf-8", errors="replace"))
+                if names:
+                    trial = work / (name + ".merged")
+                    trial.write_text(merged, encoding="utf-8")
+                    if toolpaths.run_quiet([yara, "-w", str(trial), str(work / "probe.bin")], timeout=300).returncode == 0:
+                        os.replace(trial, work / name)
+                        digest = kept[name] = hashlib.sha256((work / name).read_bytes()).hexdigest()
+                        say("rules", "user_rules.yar: kept {0} rule(s) added on this PC ({1})".format(
+                            len(names), ", ".join(names[:4]) + (" ..." if len(names) > 4 else "")))
+                    else:
+                        say("rules", "user_rules.yar: the rules added on this PC do not compile with the new file; "
+                                     "they stay in the backup copy")
             if target.is_file():
                 current = hashlib.sha256(target.read_bytes()).hexdigest()
                 if current == digest:
@@ -381,10 +450,17 @@ def write_settings(options: argparse.Namespace) -> None:
     """Only the paths given on the command line go into config\\pipeline.json; everything else is found automatically."""
     given = {key: value for key, value in options.settings.items() if value}
     if options.rules:
-        given["yara_rules"] = [str(Path(options.rules).resolve()), "families"]
+        given["yara_rules"] = ["rules", str(Path(options.rules).resolve()), "families"]
     path = ROOT / "config" / LOCAL
+    config = json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
+    listed = (config.get("tools") or {}).get("yara_rules")
+    if listed and "yara_rules" not in given and not any(
+            (Path(entry) if Path(entry).is_absolute() else ROOT / entry).resolve() == RULES.resolve() for entry in listed):
+        # the refreshed rules always count; a folder with its own (older) copy of a managed pack would only duplicate them
+        given["yara_rules"] = ["rules"] + [entry for entry in listed if not any(
+            ((Path(entry) if Path(entry).is_absolute() else ROOT / entry) / pack).is_file() for pack in (MALPEDIA_PACK, FORGE_PACK))]
+        say("settings", "yara_rules did not include rules\\ (the rules setup refreshes): added it")
     if given:
-        config = json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
         if path.is_file():
             shutil.copy2(path, str(path) + ".bak")
         config.setdefault("tools", {}).update(given)
@@ -432,9 +508,9 @@ def options_of(arguments: Optional[List[str]] = None) -> argparse.Namespace:
                                      "download the rest (up to 800 MB; about 2 GB on disk).")
     parser.add_argument("--local", action="store_true", help="ignore tools installed on this PC: put everything in runtime\\")
     parser.add_argument("--skip", nargs="+", default=[], choices=PARTS, help="parts to leave out")
-    parser.add_argument("--update-rules", action="store_true",
-                        help="download the latest YARA rules again (Malpedia, YARA-Forge, Yara_Repo)")
-    parser.add_argument("--rules-only", action="store_true", help="only update the YARA rules (used by: malnex rules update)")
+    parser.add_argument("--update-rules", action="store_true", help=argparse.SUPPRESS)   # old name: every setup refreshes the rules
+    parser.add_argument("--rules-only", action="store_true",
+                        help="only refresh the YARA rules (latest Malpedia, YARA-Forge, Yara_Repo); a full setup does this too")
     parser.add_argument("--no-fp-check", action="store_true",
                         help="skip the System32/SysWOW64 check of the Malpedia and YARA-Forge rules (faster, more false positives)")
     parser.add_argument("--download-only", metavar="FOLDER", help="only download, for a PC without internet")
@@ -442,7 +518,7 @@ def options_of(arguments: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--keep-downloads", action="store_true", help="keep runtime\\downloads")
     parser.add_argument("--no-self-test", action="store_true", help="skip the triage of a clean Windows file at the end")
     parser.add_argument("--yara", default="", help="yara64.exe to use")
-    parser.add_argument("--rules", default="", help="folder with your own .yar files, instead of the download")
+    parser.add_argument("--rules", default="", help="extra folder with your own .yar files (the downloaded rules are still refreshed and used)")
     parser.add_argument("--ghidra-dir", default="", help="Ghidra folder to use")
     parser.add_argument("--java-home", default="", help="JDK folder to use")
     parser.add_argument("--mcp-dir", default="", help="ghidra-headless-mcp folder: writes the MCP entry for Claude Code, Codex CLI and Gemini CLI (optional)")
@@ -509,16 +585,16 @@ def main() -> int:
 
     def yara_then_rules() -> None:
         part("yara", lambda: install_yara(options))
-        if options.rules:
-            say("rules", "ok: using " + options.rules)
-        else:
-            part("rules", lambda: install_rules(options))
+        part("rules", lambda: install_rules(options))
 
     # independent parts side by side; the big downloads mostly wait for the network
     with ThreadPoolExecutor(3) as pool:
         jobs = [pool.submit(part, "ghidra", lambda: install_ghidra(options)), pool.submit(part, "packages", lambda: install_packages(options)),
                 pool.submit(yara_then_rules), pool.submit(part, "7zip", lambda: install_7zip(options)),
-                pool.submit(part, "dotnet", lambda: install_dotnet(options))]
+                pool.submit(part, "dotnet", lambda: install_dotnet(options)), pool.submit(part, "de4dot", lambda: install_de4dot(options)),
+                pool.submit(part, "pyinstxtractor", lambda: install_pyinstxtractor(options)),
+                pool.submit(part, "pyarmor", lambda: install_pyarmor(options)),
+                pool.submit(part, "sigs", lambda: install_sigs(options))]
         for job in jobs:
             job.result()
     try:

@@ -1,0 +1,3 @@
+win_samsam_auto  # FP on clean file expsrv.dll (2026-12-29)
+win_yokai_auto  # FP on clean file ucrtbased.dll (2026-12-29)
+SIGNATURE_BASE_MAL_RANSOM_Lockbit_Apr23_1  # FP on clean file MRT.exe (2026-12-29)

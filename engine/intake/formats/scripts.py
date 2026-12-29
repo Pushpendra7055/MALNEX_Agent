@@ -107,6 +107,8 @@ def strip_comments(text: str, kind: str) -> str:
         return re.sub(r"(?im)^[ \t]*@?(?:rem\b|::)[^\r\n]*", "", text)
     if kind in ("html", "hta", "wsf"):
         return _cut(text, "<!--", "-->")
+    if kind == "python":
+        return re.sub(r"(?m)(^|\s)#(?!!)[^\r\n]*", r"\1", text)
     return text
 
 

@@ -36,14 +36,32 @@ def hidden_reason(verdict: Dict[str, Any], facts: Dict[str, Any]) -> str:
     dotnet = _dotnet(verdict, facts)
     if dotnet.get("code_visible") is False:
         return dotnet.get("hidden_reason") or "the .NET method bodies are not readable"
+    exempt = False
     for note in verdict.get("notes") or ():
         if str(note).startswith(_HIDDEN_NOTE):
-            return str(note)[len(_HIDDEN_NOTE):]
-    if "payload not visible" in str(verdict.get("subtype", "")).lower():
+            reason = str(note)[len(_HIDDEN_NOTE):]
+            if reason.startswith("installer / wrapper") and pyinstaller_children_triaged(verdict, facts):
+                exempt = True   # the bundle's Python code was decompiled and triaged as child cases
+                continue
+            return reason
+    if "payload not visible" in str(verdict.get("subtype", "")).lower() and not exempt:
         return "the payload is not visible in the file as stored"
     if str(facts.get("hidden_reason") or ""):
         return str(facts["hidden_reason"])
     return ""
+
+
+def pyinstaller_children_triaged(verdict: Dict[str, Any], facts: Dict[str, Any]) -> bool:
+    """The PyInstaller step decompiled the bundle's Python code (entry scripts / PyArmor sources) and those
+    children were triaged as their own cases: the wrapper's payload *was* analysed."""
+    record = ((facts.get("lang") or {}).get("pyinstaller") or {}) if isinstance(facts.get("lang"), dict) else {}
+    names = [str(name) for name in record.get("children") or () if str(name).lower().endswith(".py")]
+    if not names:
+        return False
+    triaged = [item for item in verdict.get("children") or () if isinstance(item, dict)
+               and str(item.get("via", "")).startswith("pyinstaller step:") and not item.get("error")
+               and item.get("classification")]
+    return bool(triaged)
 
 
 def _open_points(verdict: Dict[str, Any], facts: Dict[str, Any]) -> List[str]:
@@ -55,7 +73,8 @@ def _open_points(verdict: Dict[str, Any], facts: Dict[str, Any]) -> List[str]:
     if packing.get("packed_likelihood") in ("likely", "very_likely") and not payloads and not visible:
         points.append("the file looks packed ({0}) and no payload was recovered: a hidden payload is not covered by this "
                       "verdict".format(str(packing["packed_likelihood"]).replace("_", " ")))
-    if any(str(note).startswith("wrapper:") for note in verdict.get("notes") or ()):
+    if any(str(note).startswith("wrapper:") for note in verdict.get("notes") or ()) and not pyinstaller_children_triaged(
+            verdict, facts):
         points.append("installer / wrapper: the files it carries or downloads are not covered by this verdict")
     if (facts.get("timings") or {}).get("dotnet_error"):
         points.append("the .NET route failed: " + str(facts["timings"]["dotnet_error"]))
@@ -82,6 +101,12 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
     evidence = sorted((item for item in weights(verdict.get("evidence")) if item[0] > 0), key=lambda item: -item[0])
     top = "; ".join(text for _weight, text in evidence[:2])
     subtype = str(verdict.get("subtype") or "")
+    patterns = dict(facts.get("learned") or {})
+    patterns.update({k: v for k, v in (facts.get("code_patterns") or {}).items() if v})
+    if label == "MALWARE" and patterns.get("subtype") and (not subtype or subtype.startswith(("Loader", "Generic"))):
+        # the call-graph step named the loader's job: "Shellcode loader, *.png payload (DLL side-loading)"
+        subtype = patterns["subtype"] + (" (DLL side-loading)" if "side-loading" in subtype else "")
+        out["subtype"] = subtype
     hidden = hidden_reason(verdict, facts)
     warnings = _open_points(verdict, facts)
     step = ""
@@ -91,6 +116,8 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
             warnings.insert(0, "part of the code is hidden: " + hidden)
         step = "contain the file; report the IOCs" + ("; recover the hidden payload" if hidden or not (
             verdict.get("final_payloads")) and warnings else "")
+        if patterns.get("next_step"):
+            step += "; " + patterns["next_step"]
     elif label in ("PUP/PUA", "PUP"):
         hints = [str(item) for item in verdict.get("family_hints") or ()]
         final, reason = PUP, (subtype + ": " if subtype else "") + (hints[0] if hints else top or "potentially unwanted software")

@@ -1,0 +1,57 @@
+{
+  "toolchain": "pyinstaller",
+  "name": "PyInstaller (bundled Python)",
+  "language": "Python",
+  "detect": [
+    {
+      "source": "data_hex",
+      "pattern": "4d45490c0b0a0b0e",
+      "weight": 5,
+      "evidence": "PyInstaller CArchive cookie (MEI\\x0c\\x0b\\x0a\\x0b\\x0e)"
+    },
+    {
+      "source": "data",
+      "pattern": "_MEIPASS",
+      "weight": 2,
+      "evidence": "PyInstaller bootloader string _MEIPASS"
+    },
+    {
+      "source": "data",
+      "pattern": "pyi-runtime-tmpdir",
+      "weight": 2,
+      "evidence": "PyInstaller bootloader option name"
+    },
+    {
+      "source": "data_regex",
+      "pattern": "(?i)(PyInstaller|pyi-)[^\\x00]{0,40}(archive|bootloader|splash)",
+      "weight": 1,
+      "evidence": "PyInstaller bootloader message"
+    }
+  ],
+  "library_id": {
+    "source": "the native code is the PyInstaller bootloader (MSVC / MinGW build); the PYZ module list and the bundled .pyd/.dll names identify the Python libraries",
+    "regex": "(?!)"
+  },
+  "author_start": {
+    "entry": "the CArchive entry script(s) of type 's' that are not pyiboot*/pyi_rth_* (lang\\pyinstaller.json, .pyc children)",
+    "follow": [
+      "entry script .pyc",
+      "PYZ modules it imports that are not standard library or known third-party packages"
+    ],
+    "how": "Do not disassemble the bootloader. Decompile the entry .pyc child with pycdc (decompyle3 / uncompyle6 for <= 3.8), statically."
+  },
+  "noise": {
+    "functions": [],
+    "strings": [
+      "^_MEIPASS",
+      "^pyi-",
+      "^Failed to (execute|load|extract)",
+      "^Py_[A-Z]"
+    ],
+    "notes": [
+      "The bootloader imports and strings (LoadLibrary, CreateProcess, temp folder extraction) are the same for every bundle: not behaviour.",
+      "The CArchive sits in the overlay and is mostly zlib: high overlay entropy is expected.",
+      "The cookie is near the end of the file: in files over 64 MB only the bootloader strings are seen by the detector."
+    ]
+  }
+}

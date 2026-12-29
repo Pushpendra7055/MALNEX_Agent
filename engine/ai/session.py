@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from engine import VENDOR
-from engine.ai import triggers
+from engine.ai import evidence, triggers
 from engine.analysis import final_verdict
 from ida_ai_malware_analyst_plugin.analysis import ai_verdict
 from ida_ai_malware_analyst_plugin.analysis import verdict as vd
@@ -138,10 +138,11 @@ def _load_native(case: Path, sample: Path, verdict: Dict[str, Any], facts: Dict[
         if item.is_thunk or item.is_library or item.origin not in ANALYSABLE_ORIGINS:
             continue
         calls = ", ".join(list(item.imports_called)[:12])
+        linked = "; through library code: " + ", ".join(list(item.linked_imports)[:10]) if item.linked_imports else ""
         functions.append(SimpleNamespace(
             address=address, name=item.name, size=item.size, strings=tuple(item.referenced_strings)[:15], capabilities=(),
-            analysis=SimpleNamespace(summary="local facts only: calls {0}; signals {1}".format(
-                calls or "no imports", ", ".join(item.signal_kinds) or "none"), observed_behavior=())))
+            analysis=SimpleNamespace(summary="local facts only: calls {0}{1}; signals {2}".format(
+                calls or "no imports", linked, ", ".join(item.signal_kinds) or "none"), observed_behavior=())))
         if len(functions) >= MAX_FUNCTIONS:
             break
     db = triage.db
@@ -231,7 +232,9 @@ def save(data: CaseData) -> None:
 
 def apply_reply(data: CaseData, reply: str, source: str = "agent-session", write: bool = True) -> Dict[str, Any]:
     """Validate one AI verdict JSON and apply it (raise only). ``ValueError`` when it is not a usable verdict."""
-    ai = ai_verdict.parse_response(reply, data.ai_facts, data.functions)
+    # The check reads the whole case (every string of the sample, its .NET metadata and decoded layers), not
+    # only the bounded selection the model was sent: a real string must not be refused for being unselected.
+    ai = ai_verdict.parse_response(reply, data.ai_facts, data.functions, evidence.build(data.case))
     before = to_verdict(data.verdict)
     after, note = ai_verdict.apply(before, ai, data.microsoft)
     raised = _record(data, before, after, note, ai)

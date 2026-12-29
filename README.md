@@ -54,7 +54,7 @@ VERDICT: MALWARE (92/100) | loader / crypter - confidence 90%
 | 🧅 **Peels layers** | Carves, decompresses, decodes and decrypts layer after layer. Every layer is rescanned, and embedded files become their own child cases. |
 | 🧬 **Ready for shape-shifters** | Overlay-free hashes plus function fingerprints that survive swapped registers, reordered blocks and junk code, for polymorphic and metamorphic samples. |
 | 🎯 **Rules you can trust** | YARA rules are built from the sample and accepted only after they hit the known samples and miss a clean corpus. |
-| 📡 **Always the latest rules** | Setup downloads the newest **Malpedia** rules (about 1,860 Windows families), the latest **YARA-Forge** core package and **Yara_Repo**. `malnex rules update` refreshes all three; every rule is compiled and checked against clean System32 files first. |
+| 📡 **Always the latest rules** | Setup downloads the newest **Malpedia** rules (about 1,860 Windows families), the latest **YARA-Forge** core package and **Yara_Repo**. Every `setup.bat` run refreshes all three; every rule is compiled and checked against clean System32 files first. |
 | 📦 **Portable** | One `setup.bat`, no admin rights and nothing installed system-wide. Pinned, hash-checked downloads, plus an offline mode for air-gapped VMs. |
 
 ## How it works
@@ -120,9 +120,9 @@ the end it checks every tool and triages one clean Windows file.
 |---|---|
 | `--local` | ignore tools installed on the PC; put everything in `runtime\` |
 | `--skip ghidra dotnet ...` | leave parts out (without Ghidra, native PE files cannot be triaged) |
-| `--update-rules` | get the latest YARA rules again (same as `malnex rules update`) |
 | `--no-fp-check` | skip the System32/SysWOW64 check of the downloaded rules (faster) |
-| `--rules <folder>`, `--yara`, `--ghidra-dir`, `--java-home` | use your own copy (saved in `config\pipeline.json`) |
+| `--rules <folder>` | an extra folder of your own `.yar` files, used next to the downloaded rules |
+| `--yara`, `--ghidra-dir`, `--java-home` | use your own copy (saved in `config\pipeline.json`) |
 | `--download-only <folder>`, then `--offline <folder>` | a PC without internet, such as an isolated VM |
 | `--mcp-dir <folder>` | write the Ghidra MCP entry for Claude Code, Codex CLI and Gemini CLI (optional) |
 
@@ -154,7 +154,6 @@ Supports PE (native and .NET), scripts, LNK, MSI, PDF, Office documents, archive
 | `malnex triage <file> ...` | triage one or more files |
 | `malnex batch <folder> --recursive` | many files, one isolated process each |
 | `malnex yara` | build, refine, verify and promote rules; coverage matrix |
-| `malnex rules update` | the latest Malpedia, YARA-Forge and Yara_Repo rules (new rules every week) |
 | `malnex recipe` | run a decryption recipe; annotate the Ghidra project |
 | `malnex fingerprint` | match and store function fingerprints |
 | `malnex ai` | evidence-checked verdicts and AI sign-in (`providers`, `login`, `logout`, `test`) |

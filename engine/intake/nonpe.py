@@ -32,7 +32,7 @@ _KIND_LABEL = {
     "powershell": "PowerShell script", "javascript": "JavaScript", "jse": "encoded JScript", "vbscript": "VBScript", "vbe": "encoded VBScript",
     "hta": "HTML application", "html": "HTML page", "batch": "batch script", "wsf": "Windows Script File", "lnk": "Windows shortcut",
     "msi": "Windows Installer package", "ole": "Office / OLE document", "ooxml": "Office document", "rtf": "RTF document",
-    "pdf": "PDF document", "text": "text file", "elf": "ELF binary", "data": "binary data", "empty": "empty file"}
+    "pdf": "PDF document", "python": "Python script", "pyc": "compiled Python", "text": "text file", "elf": "ELF binary", "data": "binary data", "empty": "empty file"}
 
 
 @dataclass(frozen=True)
@@ -132,8 +132,30 @@ _SIGNALS: Tuple[Tuple[str, str, int, str, str], ...] = (
     ("reverse_shell", "socket", 14, "opens a raw network connection", r"Net\.Sockets\.TCPClient|\bnc(?:at)?(?:\.exe)?\s+[^\r\n]{0,60}-e\s"),
     ("vm_check", "evasion", 8, "looks for an analysis environment",
      r"(?:VirtualBox|VMware|VBOX|QEMU|sandboxie|SbieDll|wireshark|procmon|x64dbg)\b[^\r\n]{0,200}(?:exit|quit|return|then|\{)|Win32_ComputerSystem[^\r\n]{0,200}(?:VirtualBox|VMware)"),
+    ("py_exec_decoded", "obfuscation", 12, "runs decoded Python code",
+     r"\b(?:exec|eval)\s*\(\s*(?:compile\s*\(\s*)?(?:base64\.\w*decode|zlib\.decompress|marshal\.loads|bytes\.fromhex|codecs\.decode|lzma\.decompress|__import__\s*\(\s*['\"](?:base64|zlib|marshal))"),
+    ("py_execute", "execute", 6, "starts another program from Python",
+     r"\bsubprocess\.(?:Popen|run|call|check_output|check_call)\s*\(|\bos\.(?:system|popen|startfile|execv\w*)\s*\("),
+    ("py_download", "download", 10, "downloads content from Python",
+     r"\b(?:requests|httpx|session)\.(?:get|post)\s*\(\s*[^)\r\n]{0,200}https?:|urllib\.request\.(?:urlopen|urlretrieve)\s*\(|\burlretrieve\s*\("),
+    ("keylogger", "spy", 12, "records keystrokes",
+     r"\bfrom\s+pynput\b|\bimport\s+pynput\b|\bkeyboard\.(?:on_press|hook|start_recording)\b|GetAsyncKeyState|SetWindowsHookEx\w*"),
+    ("screen_capture", "spy", 6, "takes screenshots",
+     r"ImageGrab\.grab\s*\(|\bmss\.mss\s*\(|pyautogui\.screenshot\s*\(|CopyFromScreen\s*\("),
+    ("dpapi_decrypt", "credential", 12, "decrypts saved Windows (DPAPI) secrets",
+     r"CryptUnprotectData|win32crypt\.|ProtectedData\]::Unprotect"),
+    ("pyarmor", "obfuscation", 8, "PyArmor-protected Python", r"__pyarmor__|pyarmor_runtime|__pyarmor_enter_"),
     ("self_delete", "evasion", 6, "deletes itself", r"DeleteFile\s*\(?\s*WScript\.ScriptFullName|del\s+(?:/\w\s+)*[\"']?%~f?0|Remove-Item\s+[^\r\n]{0,60}\$MyInvocation|\(goto\)\s*2>nul\s*&\s*del"),
+    # browser hijack (PUP): each group alone has ordinary uses; the PUP behaviour needs two of them (script_behaviours)
+    ("pref_mac_forge", "browser_integrity", 10, "rewrites the integrity MACs of browser preferences",
+     r"\bsuper_mac\b|\bprotection\W{1,8}macs\b|_ensure_protection_macs|EncryptedPrefHashing|\w_encrypted_hash\b"),
+    ("search_hijack", "browser_search", 10, "rewrites the browser's search engines",
+     r"\b(?:UPDATE|INSERT\s+(?:OR\s+\w+\s+)?INTO|DELETE\s+FROM)\s+keywords\b|\{searchTerms\}|search\.json\.mozlz4|\bmozLz40|"
+     r"\bdefault_search_provider(?:_data)?\b|\bsearch_provider_overrides\b|\bkeyword_search_url\b|browser\.search\.(?:defaultenginename|selectedEngine)"),
+    ("homepage_change", "browser", 6, "changes the browser's home or startup page",
+     r"browser\.startup\.homepage|\bhomepage_is_newtabpage\b|\brestore_on_startup\b|\bstartup_urls\b|\bchrome_url_overrides\b|ExtensionInstallForcelist"),
 )
+_PUP_TRAITS = {"persistent", "downloader"}     # behaviours a browser hijacker / adware also shows: kept as traits of the PUP
 _COMPILED = tuple((name, group, weight, text, re.compile(pattern, re.I)) for name, group, weight, text, pattern in _SIGNALS)
 _BEHAVIOUR_NAMES = {"download", "remote_lolbin", "eval", "execute", "memory_alloc", "memory_run", "reflective_load", "amsi_bypass",
                     "defender_off", "persistence", "shadow_delete", "lsass_dump", "temp_drop"}
@@ -164,6 +186,76 @@ def scan_text(finding: Finding, text: str, where: str) -> Set[str]:
         found.add(name)
         finding.add(name, group, weight, "{0}: {1}".format(description, _shorten(match.group(0))),
                     "{0} line {1}".format(where, _line_of(text, match.start())))
+    found |= scan_markers(finding, text, where)
+    return found
+
+
+# Browser-hijack / adware keyword tables of the PE route (behaviour.py string rules, pup_catalog BrowserModifier and
+# Adware rules), applied here to script text and to decompiled constants (``_constants = [...]``).
+_PUP_TABLES: Optional[Tuple[Dict[str, Dict[str, Any]], List[Tuple[str, str, str, Tuple[str, ...], int, Tuple[str, ...]]]]] = None
+_VM_NAMES = re.compile(r"(?<![a-z0-9])(vmware|virtualbox|vbox(?:service|tray|guest)?|vmtoolsd|qemu(?:-ga)?|sandboxie|sbiedll|parallels|hyper-v|"
+                       r"bochs|xenservice|kvm|innotek)(?![a-z0-9])", re.I)
+_VM_PROBE = re.compile(r"win32_computersystem|computersystem\s+get\s+(?:manufacturer|model)|\bdetect_vm\b|\bis_vm\b|\bvm_detect\w*|"
+                       r"vm_provider\w*|SPHardwareDataType|SystemManufacturer|SystemProductName|/sys/class/dmi/id/product_name|"
+                       r"HARDWARE\\{1,2}DESCRIPTION\\{1,2}System\\{1,2}BIOS", re.I)
+_TASK_COM = (re.compile(r"Schedule\.Service", re.I), re.compile(r"RegisterTaskDefinition|\bNewTask\s*\(", re.I))
+
+
+def _pup_tables() -> Tuple[Dict[str, Dict[str, Any]], List[Tuple[str, str, str, Tuple[str, ...], int, Tuple[str, ...]]]]:
+    global _PUP_TABLES
+    if _PUP_TABLES is None:
+        tables: Dict[str, Dict[str, Any]] = {}
+        catalog: List[Tuple[str, str, str, Tuple[str, ...], int, Tuple[str, ...]]] = []
+        try:
+            from ida_ai_malware_analyst_plugin.analysis import behaviour, pup_catalog
+
+            wanted = (pup_catalog.PUP_BROWSER_HIJACK, pup_catalog.PUP_ADWARE)
+            for category, _label, needles in behaviour._STRING_RULES:
+                if category in wanted:
+                    tables.setdefault(category, {}).update({needle: behaviour._needle_matcher(needle) for needle in needles})
+            for family, label, category, markers, minimum, unique in pup_catalog.load_rules():
+                if category in wanted:
+                    catalog.append((family, label, category, tuple(markers), int(minimum), tuple(unique)))
+                    tables.setdefault(category, {}).update({marker: behaviour._needle_matcher(marker) for marker in markers})
+        except Exception:  # the keyword tables are optional; the regex signals still apply
+            tables, catalog = {}, []
+        _PUP_TABLES = (tables, catalog)
+    return _PUP_TABLES
+
+
+def scan_markers(finding: Finding, text: str, where: str) -> Set[str]:
+    """Signals that need more than one match: PUP keyword tables, VM names with a probe, Task Scheduler COM."""
+    found: Set[str] = set()
+    lowered = text.lower()
+    tables, catalog = _pup_tables()
+    seen = finding.summary.get("pup_markers", {})
+    for category, table in tables.items():
+        hits = sorted(needle for needle, matcher in table.items() if matcher(lowered))
+        if hits:
+            seen[category] = sorted(set(seen.get(category, [])) | set(hits))
+            finding.summary["pup_markers"] = seen
+    for family, label, category, markers, minimum, unique in catalog:
+        known = set(seen.get(category, []))
+        if len(known & set(markers)) >= minimum or known & set(unique):
+            name, group = ("browser_settings", "browser") if category.endswith("browser_hijack") else ("adware_markers", "adware")
+            found.add(name)
+            finding.add(name, group, 8 if group == "browser" else 6, "{0} markers ({1}): {2}".format(
+                label, family, ", ".join(sorted(known & set(markers + unique))[:6])), where)
+    browser = [item for item in seen.get("pup_browser_hijack", [])]
+    if len(browser) >= 2 and "browser_settings" not in finding.names():
+        found.add("browser_settings")
+        finding.add("browser_settings", "browser", 8, "browser settings tampering markers: " + ", ".join(browser[:6]), where)
+    names = {match.group(1).lower() for match in _VM_NAMES.finditer(text)}
+    probe = _VM_PROBE.search(text)
+    if len(names) >= 3 and probe:
+        found.add("vm_names")
+        finding.add("vm_names", "evasion", 8, "checks for virtual machines: {0} ({1})".format(", ".join(sorted(names)[:6]), _shorten(probe.group(0), 40)),
+                    "{0} line {1}".format(where, _line_of(text, probe.start())))
+    service = _TASK_COM[0].search(text)
+    if service and _TASK_COM[1].search(text):
+        found.add("task_com")
+        finding.add("task_com", "persistence", 10, "creates a scheduled task through the Task Scheduler COM API (Schedule.Service)",
+                    "{0} line {1}".format(where, _line_of(text, service.start())))
     return found
 
 
@@ -249,8 +341,21 @@ def script_behaviours(finding: Finding) -> None:
         add("stealer", "Infostealer", 80, "reads saved browser credentials and sends data out")
     if "reverse_shell" in have and ("eval" in have or "execute" in have) and re.search(r"(?i)GetStream|cmd|powershell|/bin/sh", " ".join(t for _w, t in finding.texts)[:2000000]):
         add("backdoor", "Backdoor (reverse shell)", 82, "passes a network stream to a command interpreter")
+    if "spy" in groups and ("exfil" in groups or fetches or "credential" in groups):
+        add("spyware", "Keylogger / spyware", 78, "records keys or the screen and " + ("sends data out" if "exfil" in groups
+                                                                                     else "steals credentials" if "credential" in groups else "uses the network"))
+    if "dpapi_decrypt" in have and ("browser_data" in have or "exfil" in groups):
+        add("stealer_dpapi", "Infostealer", 80, "decrypts saved credentials (DPAPI) and " + ("reads browser stores" if "browser_data" in have else "sends data out"))
     if "persistence" in groups and "obfuscation" in groups and (runs or fetches):
         add("persistent", "Persistent script malware", 74, "installs itself to start again and hides its code")
+    # PUP behaviours (key "pup_..."): verdict_for makes them PUP/PUA, never MALWARE on their own
+    browser = sorted({"browser", "browser_integrity", "browser_search"} & groups)
+    if len(browser) >= 2:
+        parts = [text for group, text in (("browser_integrity", "forges the preference MACs"), ("browser_search", "rewrites the search engines"),
+                                          ("browser", "edits the browser preferences / home page")) if group in groups]
+        add("pup_browser_hijack", "BrowserModifier (browser hijacker)", 55 + 5 * (len(browser) - 2), ", ".join(parts))
+    if "adware" in groups and (fetches or "browser" in groups or "exfil" in groups):
+        add("pup_adware", "Adware", 52, "carries ad / offer markers and " + ("changes browser settings" if "browser" in groups else "uses the network"))
 
 
 # ---------------------------------------------------------------------------
@@ -594,7 +699,14 @@ def verdict_for(finding: Finding, unpack: Any = None, rules: Any = None, signatu
     if trusted:
         mitigating.append("[-30] [CONFIRMED] valid, trusted signature: {0}".format(signature[1]))
     classification, subtype, summary = "LEGITIMATE", label, ""
-    best = max(behaviours, key=lambda entry: entry[2]) if behaviours else None
+    # PUP behaviours never make MALWARE. With one present, persistence / update download are traits of the PUP
+    # (noted as "malicious traits"); real malware behaviour (credential theft, injection, ...) still makes MALWARE.
+    unwanted = [entry for entry in behaviours if entry[0].startswith("pup_")]
+    hostile = [entry for entry in behaviours if not entry[0].startswith("pup_")]
+    traits = [entry for entry in hostile if unwanted and entry[0] in _PUP_TRAITS]
+    hostile = [entry for entry in hostile if entry not in traits]
+    best = max(hostile, key=lambda entry: entry[2]) if hostile else None
+    worst_pup = max(unwanted, key=lambda entry: entry[2]) if unwanted else None
     signal_count = sum(len(item.signals) for _w, item in everything)
     if best is not None and trusted and best[0] != "family":
         notes.append("behaviour seen but the file carries a valid trusted signature: {0} ({1})".format(best[1], best[3]))
@@ -606,6 +718,16 @@ def verdict_for(finding: Finding, unpack: Any = None, rules: Any = None, signatu
         score = min(98, best[2] + 3 * (len({entry[0] for entry in behaviours}) - 1))
         confidence = min(97, 62 + score // 5 + 3 * min(5, len({s.group for _w, i in everything for s in i.signals})))
         summary = "This {0} is malicious: {1}{2}.".format(label, best[3], " (in {0})".format(best[4]) if best[4] else "")
+        if worst_pup is not None:
+            notes.append("also potentially unwanted: {0} ({1})".format(worst_pup[1], worst_pup[3]))
+    elif worst_pup is not None:
+        classification = "PUP/PUA"
+        subtype = worst_pup[1] + (" with malicious traits" if traits else "")
+        score = max(45, min(69, worst_pup[2] + 4 * len({entry[0] for entry in unwanted + traits}) - 4))
+        confidence = min(85, 62 + 3 * min(6, len({s.group for _w, i in everything for s in i.signals})))
+        summary = "This {0} is potentially unwanted: {1}{2}{3}.".format(
+            label, worst_pup[3], " (in {0})".format(worst_pup[4]) if worst_pup[4] else "",
+            "; it also " + "; ".join(entry[3] for entry in traits) if traits else "")
     elif unreadable and not signal_count:
         classification, subtype, score, confidence = "SUSPICIOUS-INCONCLUSIVE", "Content not readable", 40, 30
         summary = "The content could not be read: {0}. Next step: {1}.".format(unreadable, finding.next_step)
@@ -690,6 +812,65 @@ def _write_children(finding: Finding, case: Path) -> List[Dict[str, Any]]:
     return output
 
 
+def _python_extra(finding: Finding, data: bytes, sample: Path, case: Path, name: str) -> None:
+    """Compiled Python: decompile with pycdc (static parser). PyArmor: unpack with 1shot (static). Never imported or run."""
+    import subprocess
+
+    from engine import toolpaths
+    from engine.config import read_raw
+    from engine.lang import pyarmor
+
+    texts: List[Tuple[str, str]] = []
+    if finding.kind == "pyc":
+        tools = toolpaths.resolve(read_raw()).get("tools", {})
+        folder = case / "lang" / "pyc"
+        folder.mkdir(parents=True, exist_ok=True)
+        work = folder / (Path(name).stem + ".pyc")
+        work.write_bytes(data)
+        for tool, suffix in (("pycdc", ".py"), ("pycdas", ".das.txt")):
+            exe = tools.get(tool)
+            if not exe:
+                continue
+            done = subprocess.run([exe, str(work)], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=90, cwd=str(folder), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if done.stdout.strip():
+                (folder / (work.stem + suffix)).write_text(done.stdout, encoding="utf-8")
+                texts.append(("{0} of {1}".format("decompiled" if tool == "pycdc" else "disassembly", work.name), done.stdout))
+                finding.summary.setdefault("python", {})[tool] = "ok" + (" (incomplete)" if "Unsupported" in done.stderr
+                                                                         or "incomplete" in done.stdout else "")
+                if tool == "pycdc" and "Unsupported" not in done.stderr and "incomplete" not in done.stdout:
+                    break
+                if tool == "pycdas":     # pycdc could not finish: statements rebuilt from the disassembly
+                    from engine.lang import pydas
+
+                    rebuilt = pydas.reconstruct(done.stdout)
+                    if rebuilt:
+                        (folder / (work.stem + ".rebuilt.py")).write_text(rebuilt, encoding="utf-8")
+                        texts.append(("rebuilt from the disassembly of " + work.name, rebuilt))
+                        finding.summary.setdefault("python", {})["rebuilt"] = rebuilt.count("\n")
+        if not texts:
+            finding.unreadable = "compiled Python that pycdc could not decompile (or pycdc is not set up)"
+            finding.next_step = "decompile the .pyc with a decompiler that matches its Python version (pycdc, decompyle3)"
+    if pyarmor.armored(data) or any(pyarmor.armored(text.encode("utf-8", "replace")) for _w, text in texts):
+        source = sample
+        if texts and finding.kind == "pyc":
+            source = case / "lang" / "pyc" / (Path(name).stem + ".py")
+        result = pyarmor.unpack_script(source, case)
+        finding.summary["pyarmor"] = {key: result.get(key) for key in ("status", "note")}
+        finding.summary["pyarmor"].update({"sources": len(result["sources"]), "disassembly": len(result["disassembly"])})
+        for path in result["sources"] + (result["disassembly"] if not result["sources"] else []):
+            texts.append(("PyArmor decrypted " + Path(path).name, Path(path).read_text(encoding="utf-8", errors="replace")))
+        if result["status"] != "ok":
+            finding.notes.append("PyArmor: {0}; the pyarmor_runtime file that came with the script may be needed".format(result["status"]))
+            finding.next_step = finding.next_step or ("supply the pyarmor_runtime folder that came with the script and re-run, "
+                                                      "or unpack it with Pyarmor-Static-Unpack-1shot -r <runtime>")
+    if texts:
+        for where, text in texts:
+            analyse_script(finding, text[:scripts.MAX_TEXT], "python", where)
+        finding.behaviours = []
+        script_behaviours(finding)
+
+
 def run(config: Dict[str, Any], sample: Path, case: Path, unpack: Any = None, rules: Any = None, name: str = "") -> Dict[str, Any]:
     """Analyse a non-PE sample. ``name``: its original file name. Writes ``members\\`` and ``nonpe\\`` in the case."""
     del config   # reserved: limits are module constants
@@ -699,6 +880,10 @@ def run(config: Dict[str, Any], sample: Path, case: Path, unpack: Any = None, ru
     with open(sample, "rb") as handle:
         data = handle.read(MAX_FILE)
     finding = analyse(data, name or sample.name)
+    try:
+        _python_extra(finding, data, sample, case, name or sample.name)
+    except Exception as exc:  # optional tools; never stop the route
+        finding.notes.append("Python step: {0}: {1}".format(type(exc).__name__, str(exc)[:160]))
     if size > MAX_FILE:
         finding.notes.append("only the first {0} MiB were read".format(MAX_FILE >> 20))
     signature = _signature(data, finding.kind)

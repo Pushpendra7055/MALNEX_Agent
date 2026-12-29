@@ -230,6 +230,13 @@ class GhidraDb:
         flags = (FUNC_LIB if item.get("library") else 0) | (FUNC_THUNK if item.get("thunk") else 0)
         return FuncT(owner, int(item["end"]), flags)
 
+    def linked_imports(self, ea: int) -> Tuple[Tuple[str, str, bool], ...]:
+        """``(api, via, direct)`` for the APIs a function reaches through library code (``engine.analysis.libid``);
+        ``direct``: a jump stub to the import. Not an IDA call: the vendored triage reads it when present."""
+        item = self.functions.get(int(ea)) or {}
+        return tuple((str(x.get("api") or ""), str(x.get("via") or ""), bool(x.get("direct")))
+                     for x in item.get("linked_apis") or () if x.get("api"))
+
     def func_items(self, ea: int) -> List[int]:
         function = self.func_at(ea)
         return [int(head) for head in self.functions[function.start_ea]["heads"]] if function else []
@@ -416,7 +423,7 @@ def build_modules(db: GhidraDb) -> Dict[str, SimpleNamespace]:
         get_file_type_name=db.file_type_name,
         inf_is_64bit=lambda: is64,
     )
-    ida_funcs = SimpleNamespace(get_func=get_func, FUNC_LIB=FUNC_LIB, FUNC_THUNK=FUNC_THUNK,
+    ida_funcs = SimpleNamespace(get_func=get_func, FUNC_LIB=FUNC_LIB, FUNC_THUNK=FUNC_THUNK, linked_imports=db.linked_imports,
                                 get_func_name=lambda ea: get_name(get_func(ea).start_ea) if get_func(ea) else "")
     ida_name = SimpleNamespace(get_name=get_name, get_name_ea=get_name_ea)
     idautils = SimpleNamespace(

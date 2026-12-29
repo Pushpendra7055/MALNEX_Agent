@@ -1,0 +1,46 @@
+{
+  "id": "png-embedded-hex-payload",
+  "title": "Payload stored as hex text inside a PNG (after IEND or in a text chunk)",
+  "detector": {
+    "where": [
+      "file",
+      "layers",
+      "children"
+    ],
+    "magic_hex": "89504e470d0a1a0a",
+    "at": 0,
+    "regex_hex": "[0-9a-fA-F]{512,}",
+    "min_size": 256
+  },
+  "ops": [
+    {
+      "op": "hex_decode"
+    }
+  ],
+  "expect": [
+    "pe",
+    "shellcode",
+    "executable"
+  ],
+  "via": "hex text in a PNG",
+  "provenance": {
+    "evidence": [
+      "E16B91E8 0x18000BE00: '0'-'9','a'-'f','A'-'F' nibbles, pairs -> bytes"
+    ],
+    "cases": [
+      "23421bbf6328646dc9a3d0f3565bb9ba8bd93c831b1f618363fab730d3c88a7d"
+    ],
+    "author": "ai:claude-code",
+    "created": "2026-12-29"
+  },
+  "status": "active",
+  "verified": {
+    "date": "2026-12-29",
+    "ok": true,
+    "own_hits": 1,
+    "own_total": 1,
+    "benign_checked": 14,
+    "benign_hits": [],
+    "digest": "a7a57595f601e192"
+  }
+}

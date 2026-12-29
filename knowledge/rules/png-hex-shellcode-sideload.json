@@ -1,0 +1,71 @@
+{
+  "id": "png-hex-shellcode-sideload",
+  "title": "Side-loaded DLL that runs hex-encoded shellcode read from the newest *.png next to its host",
+  "scope": "native",
+  "match": {
+    "api_chain": {
+      "groups": [
+        [
+          "CreateFileW",
+          "CreateFileA"
+        ],
+        [
+          "ReadFile"
+        ],
+        [
+          "VirtualAlloc"
+        ],
+        [
+          "VirtualProtect"
+        ],
+        [
+          "FindFirstFileW",
+          "FindFirstFileA"
+        ],
+        [
+          "ShellExecuteW",
+          "ShellExecuteA"
+        ]
+      ],
+      "depth": 2,
+      "strings_any": [
+        "*.png"
+      ]
+    },
+    "strings": {
+      "any": [
+        "runas"
+      ]
+    }
+  },
+  "finding": {
+    "category": "file_payload_exec",
+    "weight": 15,
+    "description": "learned pattern: reads the newest *.png next to the host, decodes it and runs it in RWX memory, after a runas relaunch"
+  },
+  "subtype": "Shellcode loader, *.png payload",
+  "next_step": "recover the newest *.png next to the host program and decode its hex text statically (learned recipe png-embedded-hex-payload)",
+  "provenance": {
+    "evidence": [
+      "0x180003A90 worker",
+      "0x1800086C0 *.png search",
+      "0x180009170 read/RWX/call",
+      "0x18000BE00 hex nibble decoder"
+    ],
+    "cases": [
+      "a80491b7d061958684b0629193eaacc5c8539a74880d8bcd9616a24c56f7b7c8"
+    ],
+    "author": "ai:claude-code",
+    "created": "2026-12-29"
+  },
+  "status": "active",
+  "verified": {
+    "date": "2026-12-29",
+    "ok": true,
+    "own_hits": 1,
+    "own_total": 1,
+    "benign_checked": 14,
+    "benign_hits": [],
+    "digest": "ebaf9e22dd9345e0"
+  }
+}

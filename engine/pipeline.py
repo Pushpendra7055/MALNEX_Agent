@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import enum
 import json
+import re
 import shutil
 import stat
 import time
@@ -134,6 +135,28 @@ def _apply_family(verdict: Dict[str, Any], family: Dict[str, Any]) -> Dict[str, 
     return verdict
 
 
+_BUILD: List[str] = []
+
+
+def engine_build() -> str:
+    """Fingerprint of the engine's code (size + mtime of every .py under engine\\): a cached child verdict is reused only
+    when the code that produced it is the same, not just the version string."""
+    if not _BUILD:
+        import hashlib
+
+        digest = hashlib.sha256()
+        for item in sorted((ROOT / "engine").rglob("*.py")):
+            if "__pycache__" in item.parts:
+                continue
+            try:
+                stat = item.stat()
+            except OSError:
+                continue
+            digest.update("{0}|{1}|{2}\n".format(item.relative_to(ROOT), stat.st_size, int(stat.st_mtime)).encode("utf-8"))
+        _BUILD.append(digest.hexdigest()[:16])
+    return _BUILD[0]
+
+
 def _child(path: Path, name: str, cases_dir: Optional[Path], rescan: bool, chain: Tuple[str, ...]) -> Dict[str, Any]:
     """Pipeline result of one contained file; a case already triaged by this engine version is reused."""
     digest = file_hashes(path)["sha256"]
@@ -143,7 +166,7 @@ def _child(path: Path, name: str, cases_dir: Optional[Path], rescan: bool, chain
     if not rescan:
         try:
             recorded = json.loads((case / "verdict.json").read_text(encoding="utf-8"))
-            if recorded.get("engine") == __version__:
+            if recorded.get("engine") == __version__ and recorded.get("engine_build") == engine_build():
                 return {"verdict": recorded, "case": str(case), "reused": True}
         except (OSError, ValueError):
             pass
@@ -160,7 +183,7 @@ def _finish(config: Dict[str, Any], case: Path, verdict: Dict[str, Any], facts: 
     from engine.report import writer
 
     plain = _jsonable(facts)
-    verdict = final_verdict.finalize(dict(_jsonable(verdict), engine=__version__), plain)
+    verdict = final_verdict.finalize(dict(_jsonable(verdict), engine=__version__, engine_build=engine_build()), plain)
     _write(case / "facts.json", plain)
     _write(case / "verdict.json", verdict)
     if config.get("ai", {}).get("enabled") is True and not chain:
@@ -204,6 +227,18 @@ def _run_nonpe(config: Dict[str, Any], copy: Path, case: Path, name: str, origin
     verdict = result["verdict"]
     archive = result["kind"] in kinds.ARCHIVE_KINDS       # scripts / documents inside archives are already analysed
     wanted = [item for item in result["children"] if not archive or item["kind"] in kinds.PE_KINDS]
+    learned: Dict[str, Any] = {}
+    try:
+        from engine.knowledge import recipes as learned_lib
+
+        outputs, done = learned_lib.apply(case, copy.read_bytes())
+        for path, via in outputs:
+            wanted.insert(0, {"path": str(path), "name": path.name, "sha256": file_hashes(path)["sha256"], "where": via,
+                              "kind": "decoded"})
+        if done:
+            learned["recipes"] = done
+    except Exception as exc:  # never blocks the verdict
+        timings["learned_recipes_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
     trusted = result["summary"]["signature"]["status"] == "valid"
     records: List[Dict[str, Any]] = []
     if wanted and not trusted and children.depth_of(chain)[1]:
@@ -224,6 +259,8 @@ def _run_nonpe(config: Dict[str, Any], copy: Path, case: Path, name: str, origin
                 children.MAX_CHILDREN, children.MAX_DEPTH))]
     facts = {"engine": __version__, "original_path": original, "hashes": hashes, "route": "non-pe", "kind": result["kind"],
              "nonpe": result["summary"], "rule_scan": rules, "layers": peeled.summary, "timings": timings}
+    if learned:
+        facts["learned"] = learned
     verdict = _finish(config, case, verdict, facts, result["text"], chain)
     return {"case": str(case), "route": "non-pe", "verdict": verdict, "timings": timings}
 
@@ -283,6 +320,56 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
         except Exception as exc:  # the .NET route never blocks the rest of the pipeline
             timings["dotnet_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
     unpack = peeled.unpack if dotnet_step is None else dotnet_route.merge(peeled.unpack, dotnet_step.unpack)
+    # content signals in the decoded files (wallet-address pools, BIP39 wordlist) and geolocation services
+    from engine.analysis import content_scan
+
+    unpack = timed("content_scan", lambda: content_scan.apply(unpack, case, copy, pe))
+
+    # toolchain step: Go buildinfo, Rust crates, Delphi forms, VB6 objects, AutoIt script, PyInstaller TOC, C++ RTTI ...
+    lang_results: List[Any] = []
+    lang_children: List[Tuple[Path, str]] = []
+
+    def toolchain_step() -> Any:
+        from dataclasses import replace as _replace
+        from engine import lang
+
+        data = copy.read_bytes()
+        early: Dict[str, Any] = {}
+        try:
+            early = {"toolchain": toolchain.detect(_jsonable({"pe": pe, "pe_extras": extras}), {}, data)}
+        except Exception as exc:
+            timings["lang_detect_error"] = str(exc)[:200]
+        folder = case / "lang" / "children"
+        _clear_folder(folder)       # children of an earlier run must not be reused
+        lang_results.extend(lang.run(data, case, early, float(config.get("lang", {}).get("seconds", 300))))
+        for result in lang_results:
+            for child_name, blob in result.children[:children.MAX_CHILDREN]:
+                folder.mkdir(parents=True, exist_ok=True)
+                target = folder / "{0}_{1}".format(result.toolchain, re.sub(r"[^\w.\-]", "_", child_name)[:80])
+                target.write_bytes(blob)
+                lang_children.append((target, "{0} step: {1}".format(result.toolchain, child_name)))
+        found = tuple(item for result in lang_results for item in result.findings)
+        lines = tuple("{0}: {1}".format(result.toolchain, line) for result in lang_results for line in result.lines[:20])
+        return _replace(unpack, findings=tuple(unpack.findings) + found, lines=tuple(unpack.lines) + lines)
+
+    try:
+        unpack = timed("toolchain_step", toolchain_step)
+    except Exception as exc:  # never blocks the verdict
+        timings["lang_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
+    learned: Dict[str, Any] = {}
+
+    def learned_recipes() -> None:
+        from engine.knowledge import recipes as learned_lib
+
+        outputs, done = learned_lib.apply(case, copy.read_bytes())
+        lang_children[:0] = outputs     # decoded by a learned recipe: triaged first
+        if done:
+            learned["recipes"] = done
+
+    try:
+        timed("learned_recipes", learned_recipes)
+    except Exception as exc:  # never blocks the verdict
+        timings["learned_recipes_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
     route_name = "dotnet-pe" if dotnet_step is not None else "native-pe"
 
     # L6 first: a known family's pack runs before the generic analysis
@@ -300,6 +387,67 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
 
     raw = timed("overview", overview)
     timings["overview_source"] = "il-metadata" if raw.name == runner.DOTNET_RAW else "ghidra"
+
+    # L2 library identification (FLIRT, Go pclntab, Rust paths, CRT startup / runtime strings, propagation) and the
+    # APIs author code reaches through library code; on a cached export too (idempotent)
+    libid_stats: Dict[str, Any] = {}
+    if raw.name != runner.DOTNET_RAW:
+        def library_step() -> None:
+            from engine.analysis import libid
+
+            libid_stats.update(libid.run(raw, copy, config))
+
+        try:
+            timed("libid", library_step)
+        except Exception as exc:  # never blocks the verdict: Ghidra's own library marks stay
+            timings["libid_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
+
+    # L2: encrypted string tables ({ptr, len} arrays, RC4/XOR, optional per-entry key): decoded strings join the export
+    table_facts: Dict[str, Any] = {}
+    if raw.name != runner.DOTNET_RAW:
+        def table_step() -> Any:
+            from dataclasses import replace as _replace
+            from engine.unpack import string_table
+
+            found, more = string_table.step(case, raw, copy.read_bytes(),
+                                            float(config.get("string_table", {}).get("seconds", 20)))
+            table_facts.update(more)
+            return _replace(unpack, findings=tuple(unpack.findings) + tuple(found)) if found else unpack
+
+        try:
+            unpack = timed("string_table", table_step)
+        except Exception as exc:  # never blocks the verdict
+            timings["string_table_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
+
+    # L2.5: whole-chain native patterns (file -> RWX -> run, host code patch, runas relaunch) over the call graph
+    code_facts: Dict[str, Any] = {}
+    if raw.name != runner.DOTNET_RAW:
+        def code_step() -> Any:
+            from dataclasses import replace as _replace
+            from engine.analysis import code_patterns
+
+            found, more = code_patterns.scan(raw, copy.read_bytes(), bool(getattr(pe, "is_dll", False)))
+            code_facts.update(more)
+            return _replace(unpack, findings=tuple(unpack.findings) + tuple(found)) if found else unpack
+
+        try:
+            unpack = timed("code_patterns", code_step)
+        except Exception as exc:  # never blocks the verdict
+            timings["code_patterns_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
+
+    def learned_rules() -> Any:
+        from dataclasses import replace as _replace
+        from engine.knowledge import rules as learned_rules_lib
+
+        found, more = learned_rules_lib.apply(case, copy.read_bytes(), raw if raw.name != runner.DOTNET_RAW else None,
+                                              "dotnet" if dotnet_step is not None else "native")
+        learned.update(more)
+        return _replace(unpack, findings=tuple(unpack.findings) + tuple(found)) if found else unpack
+
+    try:
+        unpack = timed("learned_rules", learned_rules)
+    except Exception as exc:  # never blocks the verdict
+        timings["learned_rules_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
 
     # L3
     triage = timed("local_verdict", lambda: local_triage.run(raw, copy, rules, unpack, config))
@@ -324,6 +472,16 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
         facts["toolchain"] = toolchain.detect(_jsonable(facts), summary, copy.read_bytes())
     except Exception as exc:
         facts["toolchain"] = {"toolchain": "unknown", "error": str(exc)[:200]}
+    if code_facts:
+        facts["code_patterns"] = code_facts
+    if table_facts:
+        facts["string_tables"] = table_facts
+    if libid_stats:
+        facts["libid"] = {key: value for key, value in libid_stats.items() if key not in ("key",)}
+    if learned:
+        facts["learned"] = learned
+    facts["lang"] = {result.toolchain: {"facts": result.facts, "next_step": result.next_step,
+                                        "children": [name for name, _blob in result.children]} for result in lang_results}
     _write(case / "overview.json", summary)
     local = outcome.verdict
     verdict = {
@@ -345,6 +503,10 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
             "assembly", "entry_point", "code_visible", "hidden_reason", "obfuscation", "findings", "payloads")}
         verdict["dotnet"]["decompiled"] = (dotnet_step.summary.get("decompiled") or {}).get("file", "")
     verdict.update(verdict_to_dict(local))
+    if table_facts.get("indicators"):
+        known = {(item.get("kind"), item.get("value")) for item in verdict.get("hidden_indicators") or []}
+        verdict["hidden_indicators"] = list(verdict.get("hidden_indicators") or []) + [
+            item for item in table_facts["indicators"] if (item["kind"], item["value"]) not in known]
     verdict = _apply_family(_jsonable(verdict), _jsonable(family))
 
     # child cases: decrypted / decoded / embedded executables, including a family pack's payloads
@@ -354,17 +516,25 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
             path = _family_payload(case, item)
             if path is not None:
                 planned.insert(0, (path, str(item.get("via") or "family pack")))
+    # decompiled scripts of the toolchain step have their own quota (LANG_CHILD_SLOTS of the cap): layer candidates never
+    # push them out; slots the layer candidates leave free go to further lang children
+    reserved = min(len(lang_children), LANG_CHILD_SLOTS)
+    planned = planned[:children.MAX_CHILDREN - reserved]
+    planned += lang_children[:children.MAX_CHILDREN - len(planned)]
+    lang_via = {str(path): via for path, via in lang_children}
     records, seen = [], set()
 
     def triage_children() -> None:
-        for path, via in planned[:children.MAX_CHILDREN]:
+        for path, via in planned:
             digest = file_hashes(path)["sha256"]
             if digest in seen:
                 continue
             seen.add(digest)
             done = _child(path, path.name, cases_dir, rescan, chain + (case.name,))
             record = children.child_record(case, path, done)
-            if via:
+            if str(path) in lang_via:
+                record.update({"sha256": digest, "how": "decoded", "via": lang_via[str(path)]})
+            elif via:
                 record.update({"sha256": digest, "how": "decrypted", "via": "family pack: " + via})
             records.append(dict(record, error=done.get("error", "")))
 
@@ -373,6 +543,10 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
     verdict["yara"] = timed("yara", lambda: _build_rule(config, triage, copy, case, dotnet_step, unpack, verdict))
 
     text = triage.text
+    if libid_stats:
+        from engine.analysis import libid
+
+        text = libid.insert_lines(text, libid.describe(libid_stats))
     if family.get("family"):
         text += "\n\nFamily pack: {0} ({1}, {2}); matched by {3}".format(
             family["family"], family.get("variant") or family.get("kind"), family.get("confidence"),
@@ -387,12 +561,30 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
         for item in dotnet_step.summary.get("resources", [])[:40]:
             text += "\n  resource {0}: {1}, {2:,} bytes{3}".format(item["name"], item.get("type", ""), item.get("size", 0),
                                                                   ", " + item["peeled"] if item.get("peeled") else "")
+    for result in lang_results:
+        text += "\n\nToolchain step ({0}; lang\\{0}.json):".format(result.toolchain)
+        text += "".join("\n  " + line for line in result.lines[:20])
+        if result.next_step:
+            text += "\n  next: " + result.next_step
     if verdict["yara"].get("status") != "skipped":
         text += "\n\nYARA rule: {0} - {1}".format(verdict["yara"].get("rule") or "-", verdict["yara"].get("verification", ""))
         for weak in verdict["yara"].get("weaknesses", []):
             text += "\n  weakness: " + weak
     verdict = _finish(config, case, verdict, facts, text, chain)
     return {"case": str(case), "route": route_name, "verdict": verdict, "timings": timings}
+
+
+LANG_CHILD_SLOTS = 2     # child-case slots kept for the toolchain step's decompiled scripts
+
+
+def _clear_folder(folder: Path) -> None:
+    """Delete a case sub-folder written by an earlier run (files may be read-only)."""
+    def unlock(function: Callable[..., Any], path: str, _info: Any) -> None:
+        Path(path).chmod(stat.S_IWRITE)
+        function(path)
+
+    if folder.is_dir():
+        shutil.rmtree(folder, onerror=unlock)
 
 
 def _family_payload(case: Path, item: Dict[str, Any]) -> Optional[Path]:

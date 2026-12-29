@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Tuple, Union
 
 MAX_READ = 64 * 1024 * 1024
-SCRIPT_KINDS = frozenset({"powershell", "javascript", "jse", "vbscript", "vbe", "hta", "html", "batch", "wsf"})
+SCRIPT_KINDS = frozenset({"powershell", "javascript", "jse", "vbscript", "vbe", "hta", "html", "batch", "wsf", "python"})
 DOCUMENT_KINDS = frozenset({"ole", "ooxml", "rtf", "pdf", "msi"})
 ARCHIVE_KINDS = frozenset({"zip", "7z", "rar", "cab", "iso", "img", "tar", "gzip"})
 #: PE files with a recognised wrapper: the PE route handles them, the kind is a hint for it.
@@ -18,7 +18,7 @@ PE_KINDS = frozenset({"pe", "pyinstaller", "autoit", "inno", "nsis"})
 _EXTENSION = {
     ".ps1": "powershell", ".psm1": "powershell", ".psd1": "powershell", ".js": "javascript", ".jse": "jse",
     ".vbs": "vbscript", ".vbe": "vbe", ".hta": "hta", ".bat": "batch", ".cmd": "batch", ".wsf": "wsf",
-    ".htm": "html", ".html": "html",
+    ".htm": "html", ".html": "html", ".py": "python", ".pyw": "python",
 }
 
 
@@ -51,6 +51,10 @@ def looks_text(data: bytes) -> bool:
 
 
 _MARKERS = {
+    "python": (
+        r"(?m)^\s*(?:import\s+[A-Za-z_][\w.]*(?:\s*,\s*[\w.]+)*\s*$|from\s+[\w.]+\s+import\s)",
+        r"(?m)^\s*def\s+\w+\s*\([^)\r\n]*\)\s*(?:->\s*[^:\r\n]+)?:\s*$", r"(?m)^\s*if\s+__name__\s*==\s*['\"]__main__['\"]\s*:",
+        r"(?m)^#!.*python", r"__pyarmor__|\bexec\s*\(\s*(?:base64|zlib|marshal|codecs|bytes\.fromhex)", r"\bself\.\w+\s*=|\bprint\s*\(f?['\"]"),
     "powershell": (
         r"\$[A-Za-z_][\w:]*\s*=", r"(?i)\b(?:New-Object|Invoke-\w+|Write-(?:Host|Output|Verbose)|Get-\w+|Set-\w+|"
         r"Start-Process|Import-Module|Add-\w+)\b", r"(?im)^\s*(?:param|function)\b[^\r\n]*[({]",
@@ -182,4 +186,6 @@ def identify(source: Union[str, Path, bytes, bytearray], name: str = "") -> Tupl
         return "img", "virtual hard disk"
     if looks_text(data):
         return _text_kind(data, extension)
+    if len(data) > 16 and data[2:4] == b"\r\n" and 3000 <= struct.unpack_from("<H", data, 0)[0] <= 3700:
+        return "pyc", "compiled Python (.pyc, magic {0})".format(struct.unpack_from("<H", data, 0)[0])
     return "data", "unrecognised binary data"

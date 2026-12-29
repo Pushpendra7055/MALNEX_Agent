@@ -12,6 +12,7 @@ from typing import Any, Dict
 
 from engine.ghidra import ida_shim, runner
 from ida_ai_malware_analyst_plugin.analysis import rule_pack
+from ida_ai_malware_analyst_plugin.analysis.code_origin import ANALYSABLE_ORIGINS
 from ida_ai_malware_analyst_plugin.analysis.binary_triage import BinaryTriageOutcome, format_binary_triage
 from ida_ai_malware_analyst_plugin.analysis.callflow import analysis_path, suspicious_call_flows
 from ida_ai_malware_analyst_plugin.analysis.packing import assess_packing
@@ -96,11 +97,16 @@ def run(raw_path: Path, sample: Path, rules: rule_pack.RulePackScan, unpack: Any
 def summary(triage: LocalTriage) -> Dict[str, Any]:
     """Compact, JSON-safe overview for overview.json (no assembly)."""
     overview = triage.overview
+    names = {item.address: item.name for item in overview.functions}
     functions = [
         {"address": item.address, "name": item.name, "size": item.size, "instructions": item.instruction_count,
          "origin": item.origin, "package": item.package, "xrefs_to": item.xrefs_to,
          "imports_called": list(item.imports_called), "strings": list(item.referenced_strings[:8]),
-         "signals": list(item.signal_kinds), "thunk": item.is_thunk, "library": item.is_library}
+         "signals": list(item.signal_kinds), "thunk": item.is_thunk, "library": item.is_library,
+         **({"linked_imports": list(item.linked_imports)} if getattr(item, "linked_imports", ()) else {}),
+         # library functions the author code calls, by their recovered names
+         **({"calls": [names.get(callee, "sub_{0:X}".format(callee)) for callee in item.callees[:24]]}
+            if item.callees and item.origin in ANALYSABLE_ORIGINS and not item.is_thunk else {})}
         for item in overview.functions
     ]
     origin = overview.origin_index

@@ -26,7 +26,7 @@ from engine import __version__, toolpaths  # noqa: E402
 from engine.config import read_raw  # noqa: E402
 
 OK, WARN, FAIL, INFO = "ok", "warning", "MISSING", "info"
-PACKAGES = ("pefile", "capstone", "olefile", "oletools", "msoffcrypto", "Crypto", "pyghidra", "jpype")
+PACKAGES = ("pefile", "capstone", "olefile", "oletools", "msoffcrypto", "Crypto", "flirt", "pyghidra", "jpype")
 
 
 class Doctor:
@@ -91,9 +91,9 @@ def check(doctor: Doctor) -> Dict[str, Any]:
             old = stale_note(files)
             doctor.add(WARN if broken or not general or missing or old else OK, "YARA rules",
                        "{0} rule files + {1} family packs{2}{3}{4}{5}".format(
-                           general, len(family), "" if general else ": no general rules, run malnex rules update",
-                           "; missing: {0} (malnex rules update)".format(", ".join(missing)) if missing and general else "",
-                           "; older than a week: run malnex rules update" if old else "",
+                           general, len(family), "" if general else ": no general rules, run setup.bat again",
+                           "; missing: {0} (run setup.bat again)".format(", ".join(missing)) if missing and general else "",
+                           "; older than a week: run setup.bat again for the latest" if old else "",
                            "; do not compile: " + ", ".join(broken) if broken else ""))
         else:
             doctor.add(FAIL, "YARA", "not found: " + toolpaths.SETUP_HINT)
@@ -101,6 +101,19 @@ def check(doctor: Doctor) -> Dict[str, Any]:
             doctor.run("7-Zip", [tools["seven_zip"], "i"], lambda done: tools["seven_zip"] if not done.returncode else "", WARN)
         else:
             doctor.add(WARN, "7-Zip", "not found: 7z, RAR, CAB and disk images stay closed")
+        from engine.dotnet import deobfuscate
+
+        if deobfuscate.tool(config):
+            doctor.add(OK, "de4dot", "{0} (static: no AssemblyServer, strings emulated)".format(tools["de4dot"]))
+        else:
+            doctor.add(WARN, "de4dot", "not found, or its AssemblyServer helpers are present: obfuscated .NET stays "
+                       "obfuscated in the C# view; " + toolpaths.SETUP_HINT)
+        doctor.add(OK if tools.get("pyinstxtractor") else WARN, "PyInstaller kit", "extractor {0}; decompiler pycdc {1}".format(
+            "ok" if tools.get("pyinstxtractor") else "missing (" + toolpaths.SETUP_HINT + ")",
+            "ok" if tools.get("pycdc") else "not set (optional: tools.pycdc in config\\pipeline.json)"))
+        doctor.add(OK if tools.get("pyarmor_1shot") else WARN, "PyArmor", "static unpacker {0}".format(
+            tools["pyarmor_1shot"] if tools.get("pyarmor_1shot") else "missing: " + toolpaths.SETUP_HINT))
+        doctor.add(*_libid_check(config))
         if tools["dotnet"] and tools["ildecomp"]:
             env = dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1")
             out = Path(work) / "self.cs"
@@ -138,6 +151,28 @@ def check(doctor: Doctor) -> Dict[str, Any]:
     doctor.add(WARN if risky else OK, "safety", ("ON: " + ", ".join(enabled) + (" - only for an isolated VM" if risky else ""))
                if enabled else "AI, emulation and dynamic unpacking are off")
     return config
+
+
+def _libid_check(config: Dict[str, Any]) -> tuple:
+    """python-flirt loads and matches, and the FLIRT signature folders parse (library identification, libid.py)."""
+    try:
+        import flirt
+    except ImportError:
+        return FAIL, "FLIRT", "python-flirt is missing: " + toolpaths.SETUP_HINT
+    dirs = toolpaths.flirt_sig_dirs(config)
+    own = config["tools"].get("flirt_sigs")
+    if not own:
+        return WARN, "FLIRT", "python-flirt {0}; runtime\\sigs (capa signatures) missing: {1}".format(
+            getattr(flirt, "__version__", "ok"), toolpaths.SETUP_HINT)
+    try:
+        sigs = sorted(Path(own).glob("*.sig"))
+        smallest = min(sigs, key=lambda item: item.stat().st_size)
+        flirt.compile(flirt.parse_sig(smallest.read_bytes())).match(b"\x90" * 64)
+    except Exception as exc:
+        return FAIL, "FLIRT", "signatures in {0} do not load: {1}".format(own, str(exc)[:160])
+    extra = [item for item in dirs if Path(item).resolve() != Path(own).resolve()]
+    return OK, "FLIRT", "{0} signature files in {1}{2}".format(
+        len(sigs), own, "; also " + ", ".join(extra) if extra else "")
 
 
 def self_test(doctor: Doctor) -> None:

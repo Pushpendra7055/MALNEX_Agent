@@ -106,6 +106,38 @@ def manifest_resources(data: bytes) -> List[Dict[str, object]]:
     return out
 
 
+def string_constants(data: bytes, limit: int = 4000) -> List[str]:
+    """Every string literal in the metadata, in heap order: the #US heap (``ldstr``) walked as a whole - so strings
+    of method bodies an obfuscator encrypted still count - and ``const string`` fields (Constant table, a UTF-16
+    blob). Unique, at most ``limit``."""
+    try:
+        _sections, _clr, md = _open(data)
+    except Exception:
+        return []
+    out: Dict[str, None] = {}
+    heap = md.us or b""
+    pos = 1
+    while pos < len(heap) and len(out) < limit:
+        try:
+            length, start = dm._compressed(heap, pos)
+        except (IndexError, dm.DotNetError):
+            break
+        if length == 0:
+            pos = start
+            continue
+        out.setdefault(heap[start:start + length - 1].decode("utf-16-le", "replace"), None)
+        pos = start + length
+    for row in md.rows("Constant"):
+        if len(out) >= limit:
+            break
+        if row.get("Type") == 0x0E:   # ELEMENT_TYPE_STRING
+            raw = md.blob_at(row["Value"])
+            if raw and len(raw) % 2 == 0:
+                out.setdefault(raw.decode("utf-16-le", "replace"), None)
+    out.pop("", None)
+    return list(out)
+
+
 def _read_7bit(blob: bytes, pos: int) -> Tuple[int, int]:
     value, shift = 0, 0
     while True:

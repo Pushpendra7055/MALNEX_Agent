@@ -1,0 +1,63 @@
+{
+  "toolchain": "autoit",
+  "name": "AutoIt v3 (compiled script)",
+  "language": "AutoIt v3",
+  "detect": [
+    {
+      "source": "data_hex",
+      "pattern": "a3484bbe986c4aa9994c530a86d6487d41553321",
+      "weight": 5,
+      "evidence": "AU3 container (AutoIt magic + AU3!)"
+    },
+    {
+      "source": "data",
+      "pattern": ">>>AUTOIT NO CMDEXECUTE<<<",
+      "weight": 3,
+      "evidence": "AutoIt interpreter stub string"
+    },
+    {
+      "source": "data_regex",
+      "pattern": "A\\x00u\\x00t\\x00o\\x00I\\x00t\\x00 \\x00v\\x003\\x00",
+      "weight": 2,
+      "evidence": "AutoIt v3 UTF-16 string (window class / about text)"
+    },
+    {
+      "source": "data",
+      "pattern": "AU3_GetPluginDetails",
+      "weight": 2,
+      "evidence": "AutoIt plugin interface name"
+    },
+    {
+      "source": "resource",
+      "pattern": "^SCRIPT$",
+      "weight": 1,
+      "evidence": "RT_RCDATA resource named SCRIPT"
+    }
+  ],
+  "library_id": {
+    "source": "the whole native code is the AutoIt interpreter (MSVC build): the author code is the script",
+    "regex": "(?!)"
+  },
+  "author_start": {
+    "entry": "the decrypted script (lang\\autoit.json, child script.au3)",
+    "follow": [
+      "script.au3 top-level code",
+      "Func definitions it calls",
+      "FileInstall payloads"
+    ],
+    "how": "Do not disassemble the interpreter. Decrypt the AU3 container (engine.lang.autoit) and triage script.au3 and every FileInstall child."
+  },
+  "noise": {
+    "functions": [],
+    "strings": [
+      "^AutoIt v3",
+      "^>>>AUTOIT",
+      "^AutoIt Error",
+      "^AU3!"
+    ],
+    "notes": [
+      "The interpreter imports process, registry, network and hook APIs for every script: imports and strings of the stub are not behaviour.",
+      "AV / cleanup tools (e.g. Chrome Software Reporter) carry the AutoIt magic and 'AU3!EA06' as separate signature strings: only the contiguous container counts."
+    ]
+  }
+}

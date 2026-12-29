@@ -8,7 +8,16 @@
     "dotnet": "",
     "ghidra_install_dir": "",
     "ghidra_python": "",
-    "java_home": ""
+    "java_home": "",
+    "flirt_sigs": "",
+    "flirt_sig_dirs": []
+  },
+  "libid": {
+    "enabled": true,
+    "flirt": true,
+    "propagate": true,
+    "link_depth": 4,
+    "note": "Library identification on the Ghidra export (engine\\analysis\\libid.py): FLIRT (runtime\\sigs from setup.bat plus tools.flirt_sig_dirs, e.g. an IDA sig\\pc folder), Go pclntab names, Rust source paths, MinGW/MSVC CRT startup and runtime strings, then propagation. Author functions keep the APIs they reach through library code (linked APIs)."
   },
   "ai": {
     "enabled": false,

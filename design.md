@@ -127,10 +127,27 @@ The MCP server in `.mcp.json` is a separate Ghidra process (stdio), so the two n
   - functions: address, size, instruction count, callers/callees, imports called, referenced strings, thunk and library flags;
   - imports, strings and memory blocks with permissions;
   - entry points and TLS callbacks.
-- **Library tagging:** Ghidra FID (Function ID), run via `ghidra.eval`, replaces IDA FLIRT. Additional sources:
-  - Go: `.gopclntab` and build info;
-  - Rust: crate paths;
-  - Delphi: RTL unit names.
+- **Library tagging** (`engine\analysis\libid.py`, run on `ghidra_raw.json` right after the export, also on a cached one):
+  - Ghidra FID (Function ID);
+  - FLIRT signatures with python-flirt: capa's open-source sigs (`runtime\sigs`, from setup) plus the optional
+    `tools.flirt_sig_dirs` (an IDA `sig\pc` folder), chosen by toolchain and bitness; ATL/MFC sets only with ATL/MFC classes;
+  - Go: pclntab function names by entry address; std and build-info dependencies are library, the main module is author code;
+  - Rust: panic Location / source paths (`/rustc/<hash>/library`, `.cargo\registry`) vs the crate's own `src\*.rs`;
+  - recognised runtime names, MinGW-w64 / libgcc / libstdc++ / CRT runtime strings, the CRT startup chain up to main/WinMain;
+  - propagation: called only by library code and no author evidence. Never for entries, exports, TLS callbacks,
+    main/WinMain/DllMain, startup callees that may be them, or functions whose address author code takes. Fewer than 5
+    author functions left: propagation undone; never zero author functions unless signatures/names identified everything.
+  - Nothing left behind: each author function keeps the APIs it reaches through library code (`linked_apis`, depth 4,
+    "API (via library function)"); they count for its API combinations, the AI sees them, and code_patterns uses them.
+    CRT plumbing (exception dispatch, FLS, locks, abort) and Go's runtime are not followed.
+  - Delphi: RTL unit names (IDA bds sigs when `tools.flirt_sig_dirs` has them).
+- **Encrypted string tables** (`engine\unpack\string_table.py`, after library tagging): `{ptr, len}` arrays (16+ entries) in
+  .rdata/.data, decrypted with RC4 or XOR by a key the table's own code references, optionally per entry (key || index).
+  Accepted when 70%+ of the entries become readable. The strings join `ghidra_raw.json` (`source: string_table`, replaced on
+  every run) so L3 reads them like any other string; `layers\string_table_<n>.txt` and `layers\string_tables.json`; +10.
+  Stack-built blobs that are hash / ChaCha initialisation constants are never offered as keys.
+- **Reachability through pointers:** the code_patterns / learned-rule graph follows calls, jumps and taken addresses
+  (dispatch tables filled at run time, callbacks) plus static tables of function pointers a function references.
 - **Code origin:** each function becomes author, unknown, compiler, runtime, stdlib, third-party or thunk. Rules are per toolchain (see §6). Unknown counts as author code and is never dropped.
 - **Code signals in author code:**
   - stack strings and XOR loops;
@@ -437,6 +454,6 @@ static by default, nothing executed, no network to IOCs. "Untested" below means 
       `engine\install\components.json`, packages in `requirements.txt`. All of it lands in `.venv` and `runtime\`.
 - [x] `engine\toolpaths.py` finds the tools; `config\pipeline.json` holds only what differs on a PC.
 - [x] `malnex doctor` (check and self-test) and `malnex package` (small zip, refused when a file names a local user folder).
-- [x] YARA rules come from the owner's rule repository (its `main` branch, so every push arrives with the next `malnex rules update`). No fixed hash, because it changes with every push: only .yar
+- [x] YARA rules come from the owner's rule repository (its `main` branch, so every push arrives with the next `setup.bat` run). No fixed hash, because it changes with every push: only .yar
       text is taken, and a file that does not compile is left out and named.
 - Windows x64 only. Emulation tools and `mal_unpack` are never installed by the setup.

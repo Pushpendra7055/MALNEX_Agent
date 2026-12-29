@@ -57,7 +57,8 @@ def candidates(case: Path) -> List[Dict[str, Any]]:
                       "via": "layer {0}: {1}".format(layer["index"], layer.get("method", ""))})
     for item in _load(case / "dotnet" / "dotnet.json").get("payloads", []):
         words = set(re.findall(r"[a-z0-9_]+", str(item.get("via", "")).lower()))
-        how = "decrypted" if words & CIPHER_OPS else ("decoded" if words & DECODE_OPS else "carved")
+        keyed = bool(words & {"key", "keys", "decrypt", "decrypted", "decryption"})   # "... key recovery key <hex>"
+        how = "decrypted" if words & CIPHER_OPS or keyed else ("decoded" if words & DECODE_OPS else "carved")
         found.append({"path": case / "dotnet" / "payloads" / Path(str(item.get("file") or "-")).name, "sha256": item.get("sha256"),
                       "how": how, "via": "resource {0} ({1})".format(item.get("resource"), item.get("via"))})
     order = {"decrypted": 0, "decoded": 1, "unknown": 2, "carved": 3}
@@ -98,7 +99,8 @@ def _trusted(parent: Dict[str, Any], pe: Any) -> str:
         return "signature / installer facts missing"
     if get("signature_verified"):
         return "the parent has a verified signature"
-    if any(mark in str(item).lower() for item in (get("wrappers") or ()) for mark in _INSTALLER):
+    # "PyInstaller bundle" is the author's own packed script, not an installer of other files
+    if any(mark in str(item).lower().replace("pyinstaller", "") for item in (get("wrappers") or ()) for mark in _INSTALLER):
         return "the parent is an installer / self-extractor"
     return ""
 
@@ -112,7 +114,7 @@ def combine(parent_verdict: Dict[str, Any], child_verdicts: Sequence[Dict[str, A
     output["children"] = children
     hostile = [item for item in children if item.get("classification") == "MALWARE"]
     if not hostile:
-        return output
+        return _raise_to_pup(output, children, pe)
     notes = list(output.get("notes") or [])
     blocker = _trusted(parent_verdict, pe)
     usable = [item for item in hostile if item.get("how") in ("decrypted", "decoded")
@@ -122,16 +124,30 @@ def combine(parent_verdict: Dict[str, Any], child_verdicts: Sequence[Dict[str, A
         str(best.get("sha256"))[:12], best.get("how"), best.get("via"), best.get("subtype") or "?", best.get("confidence"))
     if output.get("classification") == "MALWARE":
         output["notes"] = notes + [text]
+        _name_child(output, best)
         return output
     if blocker or not usable:
-        output["notes"] = notes + [text + "; verdict not raised: " + (blocker or "it was only carved, or below {0}%".format(
+        output["notes"] = notes + [text + "; verdict not raised to MALWARE: " + (blocker or "it was only carved, or below {0}%".format(
             MIN_CHILD_CONFIDENCE))]
+        if output.get("classification") in ("LEGITIMATE", "", None):
+            # A file that carries malware is never clean: at least SUSPICIOUS, for the analyst to review.
+            before = "{0} {1}%".format(output.get("classification") or "?", output.get("confidence", "?"))
+            score = max(int(output.get("score") or 0), 45)
+            subtype = "Contains malware" + (" - {0}".format(_base_subtype(best)) if _base_subtype(best) else "")
+            output.update({
+                "classification": "SUSPICIOUS-INCONCLUSIVE", "subtype": subtype, "confidence": 50, "score": score,
+                "band": "suspicious_pup", "band_label": "Suspicious / PUP", "raised_by_child": best.get("sha256"),
+                "headline": "VERDICT: Suspicious / PUP ({0}/100) | SUSPICIOUS-INCONCLUSIVE / {1} - confidence 50%".format(
+                    score, subtype),
+                "evidence": list(output.get("evidence") or []) + ["[+20] " + text],
+                "notes": output["notes"] + ["raised from {0} to SUSPICIOUS by child case {1}".format(
+                    before, str(best.get("sha256"))[:12])]})
         return output
     before = "{0} {1}%".format(output.get("classification") or "?", output.get("confidence", "?"))
     confidence = min(95, int(best["confidence"]))
     score = max(int(output.get("score") or 0), 80 if int(best.get("score") or 0) >= 80 else 65)
     label = "Malicious" if score >= 80 else "Likely malicious"
-    subtype = "Dropper / loader" + (" - {0}".format(best["subtype"]) if best.get("subtype") else "")
+    subtype = "{0} dropper".format(_base_subtype(best)) if _base_subtype(best) else "Dropper / loader"
     output.update({
         "classification": "MALWARE", "subtype": subtype, "confidence": confidence, "score": score,
         "band": "malicious" if score >= 80 else "likely_malicious", "band_label": label, "raised_by_child": best.get("sha256"),
@@ -139,6 +155,74 @@ def combine(parent_verdict: Dict[str, Any], child_verdicts: Sequence[Dict[str, A
         "evidence": list(output.get("evidence") or []) + ["[+30] " + text],
         "notes": notes + ["raised from {0} by child case {1}".format(before, str(best.get("sha256"))[:12])]})
     return output
+
+
+_PUP_RAISES = ("LEGITIMATE", "SUSPICIOUS-INCONCLUSIVE", "", None)
+#: PUP kinds an installer parent is responsible for (a bundler that drops them); other PUP kinds (remote admin, miners)
+#: inside an installer may be the product itself and only add a note.
+_BUNDLED_PUP = re.compile(r"(?i)browser|hijack|adware|bundler|offer|search")
+
+
+def _raise_to_pup(output: Dict[str, Any], children: Sequence[Dict[str, Any]], pe: Any) -> Dict[str, Any]:
+    """No MALWARE child: a PUP child that was decrypted or decoded out of the parent makes a CLEAN or INCONCLUSIVE
+    parent PUP/PUA, with the child's subtype. Never lowers; a verified signature only adds a note."""
+    unwanted = [item for item in children if item.get("classification") in ("PUP/PUA", "PUP")]
+    if not unwanted or output.get("classification") not in _PUP_RAISES:
+        return output
+    best = max(unwanted, key=lambda item: (item.get("how") in ("decrypted", "decoded"), int(item.get("confidence") or 0)))
+    child = _base_subtype(best) or "potentially unwanted program"
+    text = "embedded {0} ({1}, {2}) is PUP: {3} {4}%".format(
+        str(best.get("sha256"))[:12], best.get("how"), best.get("via"), child, best.get("confidence"))
+    notes = list(output.get("notes") or [])
+    blocker = _trusted(output, pe)
+    if pe is None or blocker == "the parent has a verified signature":
+        blocker = blocker or "signature facts missing"
+    elif blocker and _BUNDLED_PUP.search(child):
+        blocker = ""        # an installer that carries a browser hijacker / adware is a bundler of it
+    if blocker or best.get("how") not in ("decrypted", "decoded") or int(best.get("confidence") or 0) < MIN_CHILD_CONFIDENCE:
+        output["notes"] = notes + [text + "; verdict not raised to PUP: " + (blocker or "it was only carved, or below {0}%".format(
+            MIN_CHILD_CONFIDENCE))]
+        return output
+    before = "{0} {1}%".format(output.get("classification") or "?", output.get("confidence", "?"))
+    score = max(int(output.get("score") or 0), min(69, max(45, int(best.get("score") or 0))))
+    confidence = max(60, min(90, int(best.get("confidence") or 60)))
+    subtype = child if child.lower().startswith(("pup", "browsermodifier", "adware")) else "PUP - " + child
+    output.update({
+        "classification": "PUP/PUA", "subtype": "{0} (embedded)".format(subtype), "confidence": confidence, "score": score,
+        "band": "suspicious_pup", "band_label": "Suspicious / PUP", "raised_by_child": best.get("sha256"),
+        "headline": "VERDICT: Suspicious / PUP ({0}/100) | PUP/PUA / {1} (embedded) - confidence {2}%".format(score, subtype, confidence),
+        "evidence": list(output.get("evidence") or []) + ["[+20] " + text],
+        "notes": notes + ["raised from {0} to PUP/PUA by child case {1}".format(before, str(best.get("sha256"))[:12])]})
+    return output
+
+
+def _base_subtype(child: Dict[str, Any]) -> str:
+    """The child's subtype without the provenance suffixes ("Crypto clipper (AI-raised)" -> "Crypto clipper")."""
+    text = str(child.get("subtype") or "")
+    text = re.sub(r"\s*\((?:AI-raised|family code rule)\)", "", text).strip()
+    return "" if text.lower() in ("", "?", "generic malicious") else text
+
+
+_LOADER_WORDS = ("loader", "dropper", "crypter", "generic malicious", "evasive")
+
+
+def _name_child(output: Dict[str, Any], best: Dict[str, Any]) -> None:
+    """A MALWARE parent's subtype names what its MALWARE child is: "Crypto clipper dropper (Loader / Crypter ...)"."""
+    child = _base_subtype(best)
+    own = str(output.get("subtype") or "")
+    if not child or child.lower() in own.lower() and "dropper" in own.lower():
+        return
+    if not own or child.lower() in own.lower() or any(word in own.lower() for word in _LOADER_WORDS):
+        subtype = "{0} dropper".format(child) + (" ({0})".format(own) if own and own.lower() != child.lower() else "")
+    else:
+        subtype = "{0}; drops {1}".format(own, child)
+    output["subtype"] = subtype
+    headline = str(output.get("headline") or "")
+    if own and " / " + own + " - " in headline:
+        output["headline"] = headline.replace(" / " + own + " - ", " / " + subtype + " - ", 1)
+    elif headline:
+        output["headline"] = re.sub(r"\| MALWARE(?: / [^|]*?)? - confidence", "| MALWARE / {0} - confidence".format(
+            subtype.replace("\\", "/")), headline, count=1)
 
 
 def depth_of(chain: Sequence[str]) -> Tuple[int, bool]:

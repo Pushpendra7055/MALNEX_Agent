@@ -1,0 +1,62 @@
+{
+  "toolchain": "vb6",
+  "name": "Visual Basic 5/6",
+  "language": "Visual Basic 6",
+  "detect": [
+    {
+      "source": "import_dll",
+      "pattern": "^msvbvm[56]0$",
+      "weight": 4,
+      "evidence": "imports the VB5/6 runtime (MSVBVM60 / MSVBVM50)"
+    },
+    {
+      "source": "data_regex",
+      "pattern": "VB5!..(\\*\\x00|VB6[A-Z]{2,3}\\.DLL)",
+      "weight": 3,
+      "evidence": "VB header (VB5! signature with its language DLL field)"
+    },
+    {
+      "source": "data_regex",
+      "pattern": "(?i)msvbvm[56]0\\.dll",
+      "weight": 1,
+      "evidence": "VB runtime DLL name (also in tools that only mention it)"
+    },
+    {
+      "source": "function",
+      "pattern": "^_*(ThunRTMain|__vba[A-Z]|_adj_f|_CI[a-z]{2,4}$)",
+      "weight": 3,
+      "evidence": "VB runtime imports (ThunRTMain, __vba*)",
+      "minimum": 3
+    }
+  ],
+  "library_id": {
+    "source": "MSVBVM60 imports (__vba*, rtc*) and the VB header's object table; no FID library exists",
+    "regex": "^_*(__vba|rtc[A-Z]|_adj_|_CI[a-z]|ThunRTMain|DllFunctionCall|EVENT_SINK_|Zombie_)"
+  },
+  "author_start": {
+    "entry": "push VBHeader; call ThunRTMain",
+    "follow": [
+      "VBHeader.lpSubMain",
+      "ObjectTable -> form / class event handlers",
+      "Declare'd API thunks (DllFunctionCall)"
+    ],
+    "how": "Native code: Sub Main (lpSubMain) and the event handlers of each form (Form_Load, Timer, Command_Click) are author code; every call to DllFunctionCall is a Declare'd API. P-code: the machine code is only the MSVBVM60 interpreter, read the p-code with VB Decompiler instead."
+  },
+  "noise": {
+    "functions": [
+      "^_*(__vba|rtc[A-Z]|_adj_|_CI[a-z])",
+      "^(EVENT_SINK_|Zombie_)"
+    ],
+    "strings": [
+      "^MSVBVM60\\.DLL$",
+      "^VBA6\\.DLL$",
+      "^\\*\\\\A",
+      "^\\*\\\\G\\{00020430-0000-0000-C000-000000000046\\}"
+    ],
+    "notes": [
+      "SetWindowLong + CallWindowProc + RtlMoveMemory is the ordinary VB6 window-subclassing idiom, not shellcode on its own.",
+      "Almost all API use goes through the external (Declare) table and DllFunctionCall, so the PE import table shows only MSVBVM60.",
+      "P-code files give Ghidra almost nothing: function count is not a signal."
+    ]
+  }
+}

@@ -26,25 +26,15 @@ goto next
 "%PY%" -I "%HERE%%SCRIPT%"%ARGS%
 exit /b %ERRORLEVEL%
 :rules
-if /i not "%~2"=="update" goto usage
-if not exist "%PY%" goto nosetup
-shift /1
-shift /1
-set ARGS=
-:rulesnext
-if "%~1"=="" goto rulesstart
-set ARGS=%ARGS% %1
-shift /1
-goto rulesnext
-:rulesstart
-"%PY%" -I "%HERE%engine\install\installer.py" --rules-only%ARGS%
-exit /b %ERRORLEVEL%
+echo The YARA rules are refreshed only by setup: run setup.bat again (every run gets the latest Malpedia,
+echo YARA-Forge and Yara_Repo rules and checks every tool).
+exit /b 2
 :nosetup
 echo malnex is not set up on this PC: run setup.bat first.
 exit /b 2
 :usage
 echo Usage: malnex [triage, batch, yara, recipe, fingerprint, ai, agents, doctor, package] [options]
-echo Latest YARA rules (Malpedia, YARA-Forge, Yara_Repo): malnex rules update
+echo Latest YARA rules (Malpedia, YARA-Forge, Yara_Repo): run setup.bat again - every setup refreshes them
 echo AI sign-in: malnex ai providers / malnex ai login [claude_code, codex, gemini_cli]
 echo Example: malnex triage C:\samples\file.bin
 exit /b 2

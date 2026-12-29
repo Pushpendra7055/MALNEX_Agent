@@ -8,6 +8,7 @@
     python -I ai_tool.py mba "<expression>"                   simplify_mba
     python -I ai_tool.py carve <case>                         carve_pe
     python -I ai_tool.py yara-verify <rules.yar> --family F [--tier T] [--no-corpus]
+    python -I ai_tool.py yara-save <case> <rule.yar> [--no-corpus]   verify and APPEND the rule to rules\\user_rules.yar
     python -I ai_tool.py verdict <case> <reply.json> [--agent NAME]   check an AI verdict; it can only raise the local one
     python -I ai_tool.py investigate <case> [--request] [--provider P]   use a provider (needs ai.enabled = true)
     python -I ai_tool.py report <case>                        write the report and the IOC files
@@ -98,6 +99,10 @@ def main() -> int:
     item.add_argument("--family", required=True)
     item.add_argument("--tier", default="")
     item.add_argument("--no-corpus", action="store_true")
+    item = sub.add_parser("yara-save")
+    item.add_argument("case")
+    item.add_argument("rule")
+    item.add_argument("--no-corpus", action="store_true")
     sub.add_parser("providers")
     for name in ("login", "logout"):
         item = sub.add_parser(name)
@@ -128,6 +133,13 @@ def main() -> int:
             found = tools.yara_verify(load_config(), Path(args.rules), ROOT / "families" / args.family, args.tier, not args.no_corpus)
             show(found)
             return 0 if all(item["accepted"] for item in found) else 1
+        elif args.command == "yara-save":
+            from engine.yara import user_rules
+
+            saved, checks, message = user_rules.append(load_config(), Path(args.rule).read_text(encoding="utf-8-sig"),
+                                                       case, corpus=not args.no_corpus)
+            show({"saved": saved, "message": message, "checks": checks})
+            return 0 if saved else 1
         elif args.command == "triggers":
             show(triggers.evaluate(*(session.read_json(case / name) for name in ("verdict.json", "facts.json", "overview.json")),
                                    load_config()))

@@ -12,7 +12,7 @@ from engine import ROOT
 PROFILES = ROOT / "profiles"
 MAX_DATA = 64 * 1024 * 1024
 #: signals of these toolchains win over the C runtime that is linked underneath them
-_OVER_C = ("dotnet", "go", "rust", "delphi", "nim")
+_OVER_C = ("dotnet", "go", "rust", "delphi", "nim", "vb6", "autoit", "pyinstaller")
 _C = ("msvc", "mingw")
 
 

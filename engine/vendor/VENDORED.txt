@@ -86,3 +86,40 @@ Local changes:
   - 2026-12-25 synced with the plugin 1.8.1: core/rule_update.py (Yara_Repo is read from its main branch, so every push
     arrives with the next update; user_rules.yar takes the repo's version of a rule it shares, keeps rules only on this PC
     and adds new ones; a file whose rules moved into user_rules.yar, or that the repo deleted, is set aside as .bak).
+  - 2026-12-29 malnex only (the plugin is unchanged; ai_verdict.py.bak = the copy before this change): analysis/ai_verdict.py:
+    parse_response(..., extra_texts=()) / _known(..., extra_texts) take further strings that exist in the case (malnex passes
+    engine\ai\evidence.py's index: sample + layers + recipe outputs + .NET resources/payloads, ASCII and UTF-16LE runs, .NET #US,
+    #Strings, resource names, ImplMap, ModuleRef, Constant strings, engine JSON outputs; never AI-written text);
+    normalize_evidence() (lower case, refanged hxxp / [.] / [:] / [at], whitespace collapsed) on cited text and index alike;
+    one NUL-joined substring search for quotes of 8+ characters. Cited text that is not in the case is still refused.
+  - 2026-12-29 malnex only (the plugin is unchanged): crypto clipper / content signals. New analysis/crypto_text.py
+    (wallet-address pools: BTC Base58Check / bech32 / ETH / TRON Base58Check / XMR counts; BIP39 English wordlist by order +
+    head/tail anchor words; wallet-address regex markers; geolocation / external-IP host list). behaviour.py: CRYPTO_CLIPPER
+    category (in MALWARE_CATEGORIES). dotnet_assess.py: "clipper" finding (+30, strong) for OpenClipboard + GetClipboardData +
+    SetClipboardData/EmptyClipboard P/Invokes with Regex calls, address regexes or wallet strings (managed Clipboard.GetText +
+    SetText only with address regexes / wallet strings); clipboard read+replace alone is a note. verdict.py: the same rule for
+    native imports (needs address regexes / wallet strings / a wallet_pool layer finding), static findings "wallet_pool" mark
+    CRYPTO_CLIPPER (strong when unsigned), CRYPTO_CLIPPER in _MALWARE_SPECIFIC and subtype "Crypto clipper".
+2026-12-29 (sample-set fixes):
+  analysis/decoded_strings.py (new): static base64 + single-byte-XOR decoder for native string tables (>= 5 strings, same key).
+  analysis/verdict.py: decoded string table fed into the string/API rules (+10, evasive_code); masquerading service DLL
+    rule (+20); no version_info credit for an unsigned file naming a system binary or for csc defaults; hidden code beats
+    a weak suspicion on unsigned files ("Payload not visible"); packer-stub dynamic resolution not scored; no coverage
+    check and no packed_layout for CLR PEs; PyInstaller wrapper exemption ("pyinstaller:" note) when its scripts were
+    decompiled; ASCII wrapper notes.
+  analysis/code_origin.py: .NET counted first; bare "System." is not Delphi in a CLR-like method list.
+  analysis/dotnet_assess.py: _View.joint(); secret harvest + upload (+25 credential, strong); HTTP upload to a raw public
+    IP (+8); indirect Assembly.Load via GetType/GetMethod/Invoke (+22 encrypted_payload, strong); managed PE mapper (+25
+    injection, strong); LOLBin hollowing target (+10, only with the two rules before).
+  analysis/behaviour.py: REMOTE_CONTROL "pivot\w*" narrowed to pivot host/tunnel/proxy/listener/socks/server/connect.
+  analysis/layers.py: _carve cuts an embedded PE at the end of its last section's raw data (no parent overlay attached).
+2026-12-29 (library identification, engine\analysis\libid.py; malnex-only, not in the original plugin):
+  ida/triage_data.py: FunctionSummary.linked_imports (APIs reached through library code, "API (via lib function)");
+    _summarize reads funcs.linked_imports(ea) when the backend has it (the Ghidra shim; IDA has no such call, so the
+    plugin behaves as before). A jump stub (thunk) to an import counts as a direct call (added to imports_called).
+  analysis/triage.py: score_function counts linked APIs for the API combinations only ("API combination (through
+    library code): ..."); no per-API category weight for them.
+  analysis/verdict.py: _api_universe attributes linked APIs that are already present (IAT) to the author function
+    that reaches them (evidence addresses); they never add a capability by themselves.
+- analysis/layers.py: _algorithm_constant() / _ALGO_WORDS - _flush_stack no longer reports MD5/SHA/ChaCha
+  initialisation constants built on the stack as decryption keys (2026-12-29, C63577BA gap 1).

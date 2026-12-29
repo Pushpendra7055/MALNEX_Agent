@@ -1,8 +1,8 @@
 # rules
 
-General YARA rules. No rule files are kept in git: `setup.bat` downloads the latest ones here, and `malnex rules update`
-(or `setup.bat --update-rules`) gets newer ones. Malpedia and YARA-Forge publish new rules every week; `malnex doctor` warns
-when the packs are more than a week old.
+General YARA rules. No rule files are kept in git: every `setup.bat` run downloads the latest ones here (there is
+no separate update command). Malpedia and YARA-Forge publish new rules every week; `malnex doctor` warns when the packs are
+more than a week old: run `setup.bat` again.
 
 | File | Source | Notes |
 |---|---|---|

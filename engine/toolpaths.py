@@ -115,6 +115,14 @@ def _is_dotnet(path: Path) -> bool:
     return is_tool(path) and has_dotnet_runtime(path)
 
 
+def is_sig_dir(path: Path) -> bool:
+    """A folder with at least one non-empty FLIRT ``.sig`` file."""
+    try:
+        return path.is_dir() and any(is_tool(item) for item in path.glob("*.sig"))
+    except OSError:
+        return False
+
+
 #: tool -> (candidates, test)
 FINDERS: Dict[str, tuple] = {
     "yara": (lambda: [RUNTIME / "yara" / "yara64.exe"] + _on_path("yara64", "yara"), is_tool),
@@ -124,7 +132,25 @@ FINDERS: Dict[str, tuple] = {
     "java_home": (_java, is_java),
     "dotnet": (lambda: [RUNTIME / "dotnet" / "dotnet.exe"] + _on_path("dotnet") + _program_files("dotnet", "dotnet.exe"), _is_dotnet),
     "ildecomp": (lambda: [ROOT / "bin" / "ildecomp" / "ildecomp.dll"], is_tool),
+    "de4dot": (lambda: [RUNTIME / "de4dot" / "de4dot-x64.exe"], is_tool),
+    # optional Python bytecode kit (PyInstaller samples); set in config\pipeline.json or on PATH
+    "pyinstxtractor": (lambda: [RUNTIME / "pyinstxtractor" / "pyinstxtractor.py"] + _on_path("pyinstxtractor.py"), is_tool),
+    "pycdc": (lambda: [RUNTIME / "pyinstxtractor" / "pycdc.exe"] + _on_path("pycdc"), is_tool),
+    "pycdas": (lambda: [RUNTIME / "pyinstxtractor" / "pycdas.exe"] + _on_path("pycdas"), is_tool),
+    "pyarmor_1shot": (lambda: [RUNTIME / "pyarmor1shot" / "oneshot" / "shot.py"], is_tool),
+    # FLIRT signatures for library identification (engine.analysis.libid): capa's open-source set from setup.bat
+    "flirt_sigs": (lambda: [RUNTIME / "sigs"], is_sig_dir),
 }
+
+
+def flirt_sig_dirs(config: Dict[str, Any]) -> List[str]:
+    """Every FLIRT signature folder to use: ``tools.flirt_sigs`` (runtime\\sigs) plus the optional
+    ``tools.flirt_sig_dirs`` list (e.g. an IDA ``sig\\pc`` folder on this PC). Missing folders are left out."""
+    tools = config.get("tools") or {}
+    found = [find("flirt_sigs", tools.get("flirt_sigs"))]
+    extra = tools.get("flirt_sig_dirs") or []
+    found += [expand(item) for item in ([extra] if isinstance(extra, str) else extra) if item]
+    return [item for item in dict.fromkeys(found) if item and is_sig_dir(Path(item))]
 
 
 def _first(candidates: Iterable[Path], test: Callable[[Path], bool]) -> str:

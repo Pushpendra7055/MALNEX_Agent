@@ -1,0 +1,58 @@
+{
+  "id": "websocket-rat-shell-clipboard-kill",
+  "title": "Native WebSocket C2 client that also has a pipe shell (cmd.exe + CreatePipe), clipboard read and process kill",
+  "scope": "native",
+  "match": {
+    "imports": {
+      "all": [
+        "WinHttpWebSocketCompleteUpgrade",
+        "WinHttpWebSocketReceive",
+        "WinHttpWebSocketSend",
+        "CreatePipe",
+        "GetClipboardData",
+        "OpenClipboard",
+        "TerminateProcess"
+      ],
+      "any": [
+        "CreateProcessW",
+        "CreateProcessA"
+      ]
+    },
+    "strings": {
+      "any": [
+        "cmd.exe"
+      ]
+    }
+  },
+  "finding": {
+    "category": "remote_control",
+    "weight": 25,
+    "description": "learned pattern: WebSocket C2 client (WinHttpWebSocket*) combined with a cmd.exe pipe shell, clipboard read and process termination - remote-access agent command set"
+  },
+  "subtype": "RAT / backdoor (WebSocket C2)",
+  "next_step": "find the command dispatch table (name -> handler pairs) and decrypt the string table feeding it; check for execution guards on the command line and config files read from the working folder",
+  "provenance": {
+    "evidence": [
+      "0x140001BF8 WinHttpWebSocketReceive loop + dispatch",
+      "0x140003958 command table (run_command, get_clipboard, kill_process, close_browser)",
+      "0x140006E78 run_command",
+      "0x14000774C get_clipboard",
+      "0x14000713C close_browser (TerminateProcess)"
+    ],
+    "cases": [
+      "ad9cc87b5ffa244a09709f41f66f446706f230541bfbff050eaa33e4f9009828"
+    ],
+    "author": "ai:claude-code",
+    "created": "2026-12-29"
+  },
+  "status": "active",
+  "verified": {
+    "date": "2026-12-29",
+    "ok": true,
+    "own_hits": 1,
+    "own_total": 1,
+    "benign_checked": 15,
+    "benign_hits": [],
+    "digest": "d31627f7c8c36c07"
+  }
+}

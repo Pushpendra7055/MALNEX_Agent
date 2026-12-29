@@ -40,3 +40,7 @@ packaging==26.3 \
     --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
 typing_extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+python-flirt==0.11.1 \
+    --hash=sha256:82b2310333aedc3ca6e590385a8ec506eefc674389de1ee0098cac795675ac2b \
+    --hash=sha256:bea87cf867467a154d6ce6c912eb6d0e7e833659292dae889cdc4f79bccef163 \
+    --hash=sha256:a0230336937cde8557de44aa6f6a8d5f5677b1efc6b4eda5b58d7d70cbed0a79
