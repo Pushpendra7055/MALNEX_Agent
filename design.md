@@ -141,6 +141,17 @@ The MCP server in `.mcp.json` is a separate Ghidra process (stdio), so the two n
   - propagation: called only by library code and no author evidence. Never for entries, exports, TLS callbacks,
     main/WinMain/DllMain, startup callees that may be them, or functions whose address author code takes. Fewer than 5
     author functions left: propagation undone; never zero author functions unless signatures/names identified everything.
+  - structural rules, repeated with the propagation until nothing changes (the export keeps only instruction references,
+    so code reached through data looked unreferenced). They only ever mark "quiet" functions (no API reference, no string
+    but runtime text), so nothing a verdict could cite is hidden:
+    - `propagated:vtable`: slots of a vtable whose MSVC RTTI class is library (ATL/std namespaces, the MFC class list, or a
+      class whose methods FLIRT/FID named). Other classes' vtables are left alone: they hold the author's overrides.
+    - `propagated:island` (MSVC / MinGW only): up to 4 unidentified functions between two library functions of the same
+      section, called only by library code or each other (one library object file). Not for Rust/Go/Delphi: their
+      codegen interleaves generic library code with the author's.
+    - `junk:<section>`: functions Ghidra cut out of a high-entropy (>= 7.2) executable section that no function outside it
+      reaches; a stub or protected code the program calls stays author code.
+    - `propagated*`: called only by library code where a caller is library by structure only (the callee must be quiet).
   - Nothing left behind: each author function keeps the APIs it reaches through library code (`linked_apis`, depth 4,
     "API (via library function)"); they count for its API combinations, the AI sees them, and code_patterns uses them.
     CRT plumbing (exception dispatch, FLS, locks, abort) and Go's runtime are not followed.
