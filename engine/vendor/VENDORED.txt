@@ -123,3 +123,25 @@ Local changes:
     that reaches them (evidence addresses); they never add a capability by themselves.
 - analysis/layers.py: _algorithm_constant() / _ALGO_WORDS - _flush_stack no longer reports MD5/SHA/ChaCha
   initialisation constants built on the stack as decryption keys (2026-12-29, C63577BA gap 1).
+- 2026-12-30 (new sample set: Delphi false positives, 35E2B105)
+  analysis/verdict.py: _delay_load_resolution() - LoadLibrary/GetProcAddress called only by delay-load import stubs
+    (DelayLoad_* / __delayLoadHelper) is not "dynamic API resolution"; coverage_floor(): a Delphi code section holds
+    VMT/RTTI/type data, so its low-coverage threshold is 20% instead of 40% (low_coverage evidence and hidden reason).
+  analysis/packing.py: ".edata" no longer maps to Eziriz .NET Reactor (it is the standard export section).
+  analysis/verdict.py: _drop_profile_only_browser_hits() - browser "...\User Data" folder names with no credential
+    file (Login Data, Local State, Cookies, encrypted_key, key4.db, ...) are a profile presence check (sandbox /
+    used-machine scoring), not credential theft (88C7E072 was "Infostealer").
+- 2026-12-30 (static unpack gaps: ODBN trailer loader 150B721C, Neshta prepender 6B8EFA0A)
+  analysis/recipes.py: MAX_SOURCE_BYTES (= MAX_PEEL_BYTES, 32 MiB) for address / file-offset / layer sources (literals keep
+    MAX_INPUT_BYTES 4 MiB); new op delphi_random_xor (seed, range=255, start, length: Delphi RandSeed*0x08088405+1,
+    (seed*range)>>32) with its recipe_to_python rendering.
+  analysis/local_unpack.py: delphi_random_xor counts as a cipher op (CIPHER_OPS).
+  analysis/ciphers.py: aes_decrypt ECB/CBC with a raw key on >= 64 KiB uses the pinned cryptography package
+    (_fast_ecb_cbc); pure Python stays the fallback (it was ~5 s per MiB).
+  analysis/layers.py: key_blobs() (CryptoAPI PLAINTEXTKEYBLOB: AES/RC4/3DES/DES) and simd_copied_keys() (32-byte constant
+    copied by two 16-byte SIMD loads X / X+16, or one 32-byte VEX load; only when CryptImportKey / BCrypt key import is
+    in the file) feed file_keys(); trailer_blobs(): a data layer ending in an ASCII-magic trailer with a size / file-offset
+    field gets the described blob as a child, and the framing layer itself is not key-tried; AES-ECB/CBC trials strip
+    well-formed PKCS#7 (op gets unpad=true); key trials on a blob stop once one yields a PE.
+  analysis/verdict.py: static finding "file_infector" (weight >= 30, engine.lang.prepender) is a strong malware-only
+    behaviour on unsigned files; subtype "File infector (prepender)".

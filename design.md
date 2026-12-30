@@ -106,6 +106,8 @@ The MCP server in `.mcp.json` is a separate Ghidra process (stdio), so the two n
   - **Stack-built keys** (`layers.stack_keys`): 16- and 32-byte buffers filled by consecutive `mov [ebp|esp+d], imm` stores in executable sections, together with any adjacent nonce.
   - **Nonces next to a key** are tried for AES-CTR (nonce‖ctr or ctr‖nonce, big or little-endian, counter from 0 or 1) and ChaCha20 (counter 0 or 1).
   - Every recovered key is listed in `layers.json` `recovered_keys` and in the Triage notes, even when no layer decrypts.
+- **CryptoAPI keys**: PLAINTEXTKEYBLOBs (`layers.key_blobs`) and, when the file imports CryptImportKey / BCrypt key import, 32-byte constants the code copies with paired SIMD loads (`layers.simd_copied_keys`).
+- **Trailer containers** (`layers.trailer_blobs`): a data layer that ends in an ASCII-magic trailer with a size or file-offset field gets the described blob as a child; the framing layer itself is not key-tried. 150B721C: `ODBN0001` trailer, AES-256-CBC (IV prepended, PKCS#7) with the CryptImportKey key from .rdata.
 - **Byte-stuffed padding** (`layers.destuff_stride`): real bytes interleaved with repeating filler.
   - Detected by periodic equality (period 4–512), with filler columns at least 85% equal across rows and one contiguous run of real columns. The stuffed region is located after any header.
   - Data sections of at least 64 KiB below entropy 7.2, and data layers, are de-stuffed as `take_skip` layers.
@@ -119,6 +121,7 @@ The MCP server in `.mcp.json` is a separate Ghidra process (stdio), so the two n
   - `unpacked_payload`: weight 15 when the payload was decrypted, 12 when it was decoded, 0 when it was only carved or decompressed. A decrypted payload in an unsigned file is the strong behaviour `encrypted_payload`.
   - `hidden_ioc` (weight 8): URLs or IPs that only appear after decoding or decrypting.
   - For files with a verified signature or an installer or SFX wrapper, these findings are informational only.
+- **Prepender / file infector** (`engine\lang\prepender.py`, called by the VB6 step): a VB5/6 header whose entry point is not `push <VBHeader>; call ThunRTMain`, with the VB header only in the overlay and/or Delphi RTL inside the image, is a `file_infector` StaticFinding; known host-restore layouts (Neshta: concat source + `delphi_random_xor`) rebuild the victim as a lang child.
 - Config `peel`: `{enabled, time_budget_seconds (60), keys_hex[]}`. Pass keys an analyst or L4 found in the code through `keys_hex`, or use the `peel_layers_at` tool.
 
 ### L2 Ghidra stage

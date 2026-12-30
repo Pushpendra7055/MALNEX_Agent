@@ -55,6 +55,9 @@ class CaseData:
     functions: List[Any]
     listing: Callable[[int], List[Tuple[int, str]]] = lambda _address: []
     microsoft: bool = False
+    #: every function of the export (address + size), for the evidence check only: a real function the ranking left
+    #: out (score 0) is still evidence that exists in the case
+    all_functions: Tuple[Any, ...] = ()
 
 
 def read_json(path: Path) -> Dict[str, Any]:
@@ -147,7 +150,10 @@ def _load_native(case: Path, sample: Path, verdict: Dict[str, Any], facts: Dict[
             break
     db = triage.db
     listing = (lambda address: [(ea, db.disasm(ea)) for ea in db.func_items(address)]) if db is not None else (lambda _a: [])
-    return CaseData(case, verdict, facts, overview, known, functions, listing, bool(vd.microsoft_signed(triage.outcome.pe)))
+    every = tuple(SimpleNamespace(address=item.address, size=item.size, strings=(), capabilities=())
+                  for item in triage.overview.functions)
+    return CaseData(case, verdict, facts, overview, known, functions, listing, bool(vd.microsoft_signed(triage.outcome.pe)),
+                    every)
 
 
 # -- windows ------------------------------------------------------------------------------------------
@@ -205,6 +211,14 @@ def _record(data: CaseData, before: vd.Verdict, after: vd.Verdict, note: str, ai
                       "family_hints": list(after.family_hints), "decided_by": "ai", "ai_raised": True,
                       "headline": "VERDICT: {0} ({1}/100) | {2} / {3} - confidence {4}%".format(
                           after.band.label, after.score, after.classification, after.subtype, after.confidence)})
+    elif (ai.subtype and before.classification and ai.classification.upper() == before.classification.upper()
+          and ai.subtype.strip().lower() != str(value.get("subtype") or "").strip().lower()
+          and len(ai.validated_observed) >= 2):
+        # same class: the AI may still name what the file is, when at least two of its findings are confirmed
+        # (cited addresses / strings that exist in the case); the local subtype is kept for the record
+        value.setdefault("local_verdict", {key: value.get(key) for key in ("classification", "subtype", "confidence", "score", "band")})
+        value["subtype"] = "{0} (AI-refined)".format(ai.subtype.strip())
+        value["ai_refined"] = True
     value["notes"] = list(after.notes)
     value["model_rationale"] = after.model_rationale
     value["model_evidence"] = list(after.model_evidence)
@@ -234,7 +248,8 @@ def apply_reply(data: CaseData, reply: str, source: str = "agent-session", write
     """Validate one AI verdict JSON and apply it (raise only). ``ValueError`` when it is not a usable verdict."""
     # The check reads the whole case (every string of the sample, its .NET metadata and decoded layers), not
     # only the bounded selection the model was sent: a real string must not be refused for being unselected.
-    ai = ai_verdict.parse_response(reply, data.ai_facts, data.functions, evidence.build(data.case))
+    ai = ai_verdict.parse_response(reply, data.ai_facts, list(data.functions) + list(data.all_functions),
+                                   evidence.build(data.case))
     before = to_verdict(data.verdict)
     after, note = ai_verdict.apply(before, ai, data.microsoft)
     raised = _record(data, before, after, note, ai)

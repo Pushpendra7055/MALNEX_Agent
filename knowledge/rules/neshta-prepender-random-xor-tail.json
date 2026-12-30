@@ -1,0 +1,49 @@
+{
+  "id": "neshta-prepender-random-xor-tail",
+  "title": "Neshta-style Delphi prepender: Random(255) XOR crypt routine plus host restore from the last 0xA200 bytes (size-0xA200 seek, 0x3E8-byte decrypt, size-0x14400 copy)",
+  "scope": "native",
+  "match": {
+    "strings": {
+      "all": [
+        "SOFTWARE\\Borland\\Delphi\\RTL",
+        "GetLogicalDriveStringsA",
+        "WinExec"
+      ],
+      "regex": [
+        "\\x73\\x76\\x8b\\xf0\\xa1[\\x00-\\xff]{4}\\x89\\x08\\x8b\\xda\\x85\\xdb\\x7e[\\x00-\\xff]\\xb8\\xff\\x00\\x00\\x00\\xe8[\\x00-\\xff]{4}\\x30\\x06\\x66\\x6b\\x75",
+        "\\x81\\xea\\x00\\xa2\\x00\\x00",
+        "\\x81\\xe9\\x00\\x64\\x01\\x00"
+      ]
+    }
+  },
+  "finding": {
+    "category": "file_infector",
+    "weight": 30,
+    "description": "learned pattern: Neshta file-infector body. A Delphi Random(255) XOR routine seeds RandSeed with a key and decrypts strings and the 1000-byte host head. The host is restored from the last 0xA200 bytes of the file and run. Its drive walk (GetLogicalDriveStringsA) and WinExec infect and launch .exe/.com files."
+  },
+  "subtype": "File infector (Neshta prepender)",
+  "next_step": "the host's first 0xA200 bytes are the last 0xA200 bytes of the file; XOR its first 1000 bytes with Delphi Random(255) seeded by the dword at chunk+0x4D2, then append file[0xA200:size-0xA200] to rebuild the host and triage it (usually a benign victim)",
+  "provenance": {
+    "evidence": [
+      "0x4064D0 Random XOR crypt",
+      "0x401A80 Delphi Random",
+      "0x406C30 host restore from tail",
+      "0x406DF0 svchost.com / exefile association strings"
+    ],
+    "author": "ai:claude-code",
+    "created": "2026-12-30",
+    "cases": [
+      "6b8efa0a3fab3652b98780ebda72713489ac8541a6f0c54c1d54af364125a4ae"
+    ]
+  },
+  "status": "pending",
+  "verified": {
+    "date": "2026-12-30",
+    "ok": true,
+    "own_hits": 1,
+    "own_total": 1,
+    "benign_checked": 20,
+    "benign_hits": [],
+    "digest": "2a5bd81cc49298b6"
+  }
+}

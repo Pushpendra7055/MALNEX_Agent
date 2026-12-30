@@ -8,14 +8,17 @@ Recipe file ``knowledge\\recipes\\<id>.json``::
         "magic_hex": "89504e47", "at": 0,                       bytes the blob starts with (at offset ``at``)
         "contains": ["IEND"],                                   ASCII markers that must be in the blob
         "regex_hex": "[0-9a-fA-F]{512,}",                       input = first match of this bytes regex
-        "min_size": 64, "max_size": 4194304
+        "min_size": 64, "max_size": 33554432
      },
+     "source": {"kind": "concat", "ranges": [...]} | {"kind": "trailer", ...}   optional: the recipe input is built from
+                                                             the blob that fired (recipe_runner sources, no ``layer``)
      "ops": [{"op": "hex_decode"}],                             the vendored recipe ops (recipe_tool.py ops)
      "expect": ["shellcode", "pe", "executable"],               output kinds that count as success
      "via": "hex text in a PNG",                                child label
      "provenance": {...}, "verified": {...}}
 
-Without ``regex_hex`` the whole blob (from ``at``) is the input. Outputs go to ``cases\\<sha>\\learned\\`` (read-only)
+Without ``regex_hex`` the whole blob (from ``at``) is the input. With ``source`` the input is that trailer / concat
+source over the whole blob (a prepended host rebuilt from its pieces); the detector only gates it. Outputs go to ``cases\\<sha>\\learned\\`` (read-only)
 and are triaged as children of the case.
 """
 
@@ -60,7 +63,7 @@ def locate(detector: Dict[str, Any], blob: bytes) -> Optional[Tuple[int, int]]:
     from ida_ai_malware_analyst_plugin.analysis import recipes
 
     size_min = int(detector.get("min_size") or 1)
-    size_max = min(int(detector.get("max_size") or recipes.MAX_INPUT_BYTES), recipes.MAX_INPUT_BYTES)
+    size_max = min(int(detector.get("max_size") or recipes.MAX_SOURCE_BYTES), recipes.MAX_SOURCE_BYTES)
     if len(blob) < size_min:
         return None
     magic = detector.get("magic_hex")
@@ -96,6 +99,20 @@ def run_one(entry: Dict[str, Any], blob: bytes) -> Tuple[Optional[bytes], str]:
     if spot is None:
         return None, "detector did not fire"
     offset, size = spot
+    source = entry.get("source")
+    if isinstance(source, dict) and source.get("kind") in ("trailer", "concat"):
+        from engine.unpack import recipe_runner
+
+        if "layer" in source:
+            return None, "bad recipe: a learned recipe source has no layer"
+        try:
+            if source["kind"] == "trailer":
+                offset, size = recipe_runner.trailer_range(blob, source)
+            else:
+                blob = b"".join(blob[a:b] for a, b in recipe_runner.concat_ranges(blob, source))
+                offset, size = 0, len(blob)
+        except recipes.RecipeError as exc:
+            return None, "source: {0}".format(exc)
     try:
         parsed = recipes.parse_recipe({"name": entry.get("id", "learned"), "ops": entry.get("ops") or [],
                                        "source": {"kind": "address", "address": _BASE + offset, "size": size}})

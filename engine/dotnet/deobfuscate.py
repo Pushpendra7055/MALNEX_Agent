@@ -89,6 +89,11 @@ def _run_once(config: Dict[str, Any], assembly: Path, out_dir: Path, timeout_sec
     result = {"status": "ok" if done.returncode == 0 and out.is_file() else "error", "mode": mode,
               "detected": detected.group(1).strip() if detected else "",
               "file": str(out) if out.is_file() else "", "exit_code": done.returncode, "forced": force}
+    if result["status"] != "ok" and "AssemblyServer" in text:
+        # de4dot wanted its AssemblyServer helper (it runs the sample's code); malnex never installs it, by design
+        result.update(status="skipped", note="de4dot asked for its AssemblyServer helper, which runs the sample's code "
+                      "and is never installed (static only); the original assembly was decompiled instead")
+        return result
     if result["status"] != "ok":
         result["error"] = _first_error(text)
         result["note"] = text.strip()[-300:]

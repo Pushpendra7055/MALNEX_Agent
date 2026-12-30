@@ -19,7 +19,7 @@ Static only. You write a recipe; the engine runs it. Never write a decryptor in 
 {"name": "stage2", "source": {"kind": "offset", "offset": 4096, "size": 512}, "ops": [{"op": "xor", "key_hex": "5a"}]}
 ```
 
-   Sources: `offset` (file offset; add `"layer": 3` for an offset in a peeled layer), `address` (`"address": "0x401000", "size": 64`), `hex` and `string`. Run it:
+   Sources: `offset` (file offset; add `"layer": 3` for an offset in a peeled layer), `address` (`"address": "0x401000", "size": 64`), `hex`, `string`, `trailer` (blob described by a trailer at the end of the file: `{"kind": "trailer", "magic": "ODBN0001", "trailer_size": 32, "size_at": 8, "size_width": 8}`, or `offset_at`) and `concat` (pieces joined in order, negative positions count from the end: `{"kind": "concat", "ranges": [{"offset": -41472}, {"offset": 41472, "end": -41472}]}` rebuilds a prepended host). File and layer sources may be up to 32 MiB. Run it:
 ```
 python -I recipe_tool.py run <case> <recipe.json>
 ```
