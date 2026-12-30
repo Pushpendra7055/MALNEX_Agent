@@ -126,6 +126,7 @@ def is_sig_dir(path: Path) -> bool:
 #: tool -> (candidates, test)
 FINDERS: Dict[str, tuple] = {
     "yara": (lambda: [RUNTIME / "yara" / "yara64.exe"] + _on_path("yara64", "yara"), is_tool),
+    "upx": (lambda: [RUNTIME / "upx" / "upx.exe"] + _on_path("upx"), is_tool),
     "seven_zip": (lambda: [RUNTIME / "7zip" / "7z.exe"] + _program_files("7-Zip", "7z.exe") + _on_path("7z"), is_tool),
     "ghidra_install_dir": (_ghidra, is_ghidra),
     "ghidra_python": (lambda: [VENV_PYTHON], is_tool),
@@ -195,6 +196,46 @@ def ghidra_env(config: Dict[str, Any]) -> Dict[str, str]:
     if home:
         env.update({"JAVA_HOME": home, "JAVA_HOME_OVERRIDE": home})
     return env
+
+
+def total_ram_mb() -> int:
+    """Physical memory in MiB, 0 when it cannot be read."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class _MemoryStatus(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+            status = _MemoryStatus()
+            status.dwLength = ctypes.sizeof(_MemoryStatus)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return int(status.ullTotalPhys // (1024 * 1024))
+            return 0
+        return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // (1024 * 1024))
+    except (OSError, ValueError, AttributeError):
+        return 0
+
+
+GHIDRA_MIN_HEAP_MB = 1024
+GHIDRA_MAX_HEAP_MB = 16384
+GHIDRA_RAM_PER_WORKER_MB = 4096   # heap + native (decompiler, JVM metaspace) + the engine beside it
+
+
+def ghidra_heap_mb(config: Dict[str, Any], workers: int = 1) -> int:
+    """-Xmx for one Ghidra export: ``ghidra.max_heap_mb`` from the config, else half the RAM shared by the workers."""
+    configured = (config.get("ghidra") or {}).get("max_heap_mb")
+    if isinstance(configured, int) and configured > 0:
+        return configured
+    ram = total_ram_mb()
+    if not ram:
+        return 0
+    share = ram // 2 // max(1, workers)
+    return max(GHIDRA_MIN_HEAP_MB, min(GHIDRA_MAX_HEAP_MB, share))
 
 
 def ghidra_missing(config: Dict[str, Any]) -> str:

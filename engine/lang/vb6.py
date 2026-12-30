@@ -10,12 +10,13 @@ author calls by hand, the main behaviour indicator of a VB6 file). Referenced ty
 
 from __future__ import annotations
 
+import hashlib
 import re
 import struct
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from engine.lang import LangResult
+from engine.lang import LangResult, prepender
 from ida_ai_malware_analyst_plugin.analysis.pe_static import StaticFinding
 
 MAX_DATA = 64 * 1024 * 1024
@@ -137,6 +138,38 @@ def _norm(name: str) -> str:
 
 
 def extract(data: bytes, case: Path, facts: Dict[str, Any]) -> Optional[LangResult]:
+    result = _extract(data, case, facts)
+    signal = None
+    try:
+        signal = prepender.detect(data)
+    except Exception as exc:          # the signal is optional: a parser error never drops the VB6 facts
+        if result is not None:
+            result.facts["prepender_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:160])
+    if signal is None:
+        return result
+    if result is None:
+        result = LangResult("vb6", facts={})
+    result.facts["prepender"] = signal
+    result.findings.append(prepender.finding(signal))
+    result.lines.insert(0, "PREPENDER / FILE INFECTOR: " + "; ".join(signal["reasons"]))
+    try:
+        hosts = prepender.rebuild_host(data)
+    except Exception as exc:
+        hosts = []
+        result.facts["prepender"]["rebuild_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:160])
+    for name, blob, recipe in hosts:
+        result.children.append((name, blob))
+        result.facts["prepender"].setdefault("hosts", []).append(
+            {"name": name, "sha256": hashlib.sha256(blob).hexdigest(), "size": len(blob), "recipe": recipe})
+        result.lines.insert(1, "victim rebuilt by recipe {0}: {1} bytes, sha256 {2} (triaged as a child)".format(
+            recipe["name"], len(blob), hashlib.sha256(blob).hexdigest()))
+    result.next_step = ("File infector: the code at the entry point is the infector, not the VB6 program. Analyse the "
+                        "infector body (Delphi: delphi-analysis skill) and triage the rebuilt victim separately (usually "
+                        "a clean program). " + result.next_step).strip()
+    return result
+
+
+def _extract(data: bytes, case: Path, facts: Dict[str, Any]) -> Optional[LangResult]:
     data = data[:MAX_DATA]
     if b"VB5!" not in data:
         return None

@@ -1,0 +1,60 @@
+{
+  "id": "inmemory-exe-mapper-encrypted-trailer",
+  "title": "Side-loaded DLL that AES-decrypts an embedded EXE (file trailer or sidecar .bin) and maps it in memory (sections, activation context, RtlAddFunctionTable)",
+  "scope": "native",
+  "match": {
+    "api_chain": {
+      "groups": [
+        [
+          "CreateActCtxW",
+          "CreateActCtxA"
+        ],
+        [
+          "ActivateActCtx"
+        ],
+        [
+          "RtlAddFunctionTable"
+        ]
+      ],
+      "depth": 2
+    },
+    "imports": {
+      "all": [
+        "CryptImportKey",
+        "CryptSetKeyParam",
+        "CryptDecrypt",
+        "FlushInstructionCache"
+      ]
+    }
+  },
+  "finding": {
+    "category": "file_payload_exec",
+    "weight": 15,
+    "description": "learned pattern: manual PE mapper (sections, activation context, exception table) fed by an AES (CryptImportKey/CryptDecrypt) decrypted embedded EXE - a side-loaded loader that runs a hidden program inside the carrier process"
+  },
+  "subtype": "Backdoor loader (in-memory EXE mapping)",
+  "next_step": "find the trailer/sidecar blob and the CryptImportKey key blob, decrypt it with an aes recipe (iv = first 16 bytes) and triage the EXE as a child",
+  "provenance": {
+    "evidence": [
+      "0x180075560 PE mapper",
+      "0x180014B40 AES-256-CBC",
+      "0x1800223E0 ODBN0001 trailer reader",
+      "0x180020150 host entry patch"
+    ],
+    "cases": [
+      "150b721c8f687ed4da24de39dc8f0a11ebd6f1d2db34cd5b219975665134267b"
+    ],
+    "author": "ai:claude-code",
+    "created": "2026-12-30"
+  },
+  "status": "active",
+  "verified": {
+    "date": "2026-12-30",
+    "ok": true,
+    "own_hits": 1,
+    "own_total": 1,
+    "benign_checked": 20,
+    "benign_hits": [],
+    "digest": "746e7e8c271d09b9"
+  }
+}

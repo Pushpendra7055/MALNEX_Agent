@@ -39,7 +39,7 @@ VENV = ROOT / ".venv"
 REQUIREMENTS = ROOT / "requirements.txt"
 MARKER = ".malnex-version"
 RULES_RECORD = "source.json"
-PARTS = ("packages", "yara", "rules", "7zip", "dotnet", "de4dot", "pyinstxtractor", "pyarmor", "sigs", "ghidra")
+PARTS = ("packages", "yara", "rules", "upx", "7zip", "dotnet", "de4dot", "pyinstxtractor", "pyarmor", "sigs", "ghidra")
 SIG_COMPONENTS = ("flirt_sigs_msvc_rtf", "flirt_sigs_msvc_atlmfc", "flirt_sigs_common_libs")
 MAX_ROOT_LENGTH = 100            # Ghidra's own paths need about 150 of Windows' 260 characters
 _print_lock = threading.Lock()
@@ -225,6 +225,14 @@ def install_yara(options: argparse.Namespace) -> str:
     if found:
         return "using " + found
     return "installed in {0}".format(install_zip("yara", "yara", 0, options, "yara"))
+
+
+def install_upx(options: argparse.Namespace) -> str:
+    """UPX for static unpacking (``upx -d`` decompresses a copy; nothing is executed)."""
+    found = existing("upx", options)
+    if found:
+        return "using " + found
+    return "installed in {0}".format(install_zip("upx", "upx", 1, options, "upx"))
 
 
 def install_7zip(options: argparse.Namespace) -> str:
@@ -591,6 +599,7 @@ def main() -> int:
     with ThreadPoolExecutor(3) as pool:
         jobs = [pool.submit(part, "ghidra", lambda: install_ghidra(options)), pool.submit(part, "packages", lambda: install_packages(options)),
                 pool.submit(yara_then_rules), pool.submit(part, "7zip", lambda: install_7zip(options)),
+                pool.submit(part, "upx", lambda: install_upx(options)),
                 pool.submit(part, "dotnet", lambda: install_dotnet(options)), pool.submit(part, "de4dot", lambda: install_de4dot(options)),
                 pool.submit(part, "pyinstxtractor", lambda: install_pyinstxtractor(options)),
                 pool.submit(part, "pyarmor", lambda: install_pyarmor(options)),

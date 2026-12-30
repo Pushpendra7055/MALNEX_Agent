@@ -219,11 +219,16 @@ def main() -> int:
     parser.add_argument("--out", required=True)
     parser.add_argument("--ghidra-install-dir", default="")
     parser.add_argument("--timeout-seconds", type=int, default=1800)
+    parser.add_argument("--max-heap-mb", type=int, default=0, help="JVM -Xmx in MiB (0: the JVM default, 1/4 of RAM)")
     args = parser.parse_args()
     _prune_sys_path()
-    import pyghidra
+    from pyghidra.launcher import HeadlessPyGhidraLauncher
 
-    pyghidra.start(verbose=False, install_dir=Path(args.ghidra_install_dir) if args.ghidra_install_dir else None)
+    launcher = HeadlessPyGhidraLauncher(verbose=False,
+                                        install_dir=Path(args.ghidra_install_dir) if args.ghidra_install_dir else None)
+    if args.max_heap_mb > 0:
+        launcher.add_vmargs("-Xmx{0}m".format(args.max_heap_mb))
+    launcher.start()
     # Some analyzers (WindowsResourceReference) look up Ghidra scripts; headless mode needs the bundle host.
     from ghidra.app.script import GhidraScriptUtil
 
@@ -243,6 +248,14 @@ if __name__ == "__main__":
     code = 1
     try:
         code = main()
+    except BaseException as exc:  # os._exit below skips the interpreter's own traceback print
+        import traceback
+
+        traceback.print_exc()
+        name = type(exc).__name__
+        if "OutOfMemory" in name or "OutOfMemory" in str(exc):
+            print("MALNEX: Ghidra ran out of memory (raise ghidra.max_heap_mb or run fewer batch workers)",
+                  file=sys.stderr)
     finally:
         sys.stdout.flush()
         sys.stderr.flush()

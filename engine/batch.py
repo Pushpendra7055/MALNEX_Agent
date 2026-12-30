@@ -22,8 +22,20 @@ DEFAULT_TIMEOUT = 3600.0
 
 
 def default_workers() -> int:
-    """Half the processors (Ghidra uses more than one core each), 1 to 2."""
-    return max(1, min(2, (os.cpu_count() or 1) // 2 or 1))
+    """Half the processors (Ghidra uses more than one core each), 1 to 2, and no more than the RAM holds
+    (about 4 GiB per Ghidra export: two at once on a 6 GiB PC ran out of native memory)."""
+    from engine import toolpaths
+
+    by_cpu = max(1, min(2, (os.cpu_count() or 1) // 2 or 1))
+    ram = toolpaths.total_ram_mb()
+    by_ram = max(1, ram // toolpaths.GHIDRA_RAM_PER_WORKER_MB) if ram else by_cpu
+    return min(by_cpu, by_ram)
+
+
+def _out_of_memory(item: Dict[str, Any]) -> bool:
+    text = str(item.get("error") or "")
+    return any(marker in text for marker in ("OutOfMemoryError", "insufficient memory", "out of memory",
+                                              "exit 3221225477"))
 
 
 def collect(inputs: Iterable[str], recursive: bool = False) -> List[Path]:
@@ -49,11 +61,12 @@ def _read(path: Path) -> Dict[str, Any]:
         return {}
 
 
-def run_tree(command: Sequence[str], timeout: float) -> "subprocess.CompletedProcess[str]":
+def run_tree(command: Sequence[str], timeout: float,
+             env: Optional[Dict[str, str]] = None) -> "subprocess.CompletedProcess[str]":
     """``subprocess.run`` whose timeout ends the whole process tree it started: a Ghidra export left running would
     keep the case project locked."""
     process = subprocess.Popen(list(command), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               text=True, encoding="utf-8", errors="replace")
+                               text=True, encoding="utf-8", errors="replace", env=env)
     try:
         out, err = process.communicate(timeout=timeout)
     except BaseException:   # timeout, or Ctrl+C
@@ -66,11 +79,14 @@ def run_tree(command: Sequence[str], timeout: float) -> "subprocess.CompletedPro
     return subprocess.CompletedProcess(list(command), process.returncode, out, err)
 
 
-def run_one(sample: Path, timeout: float = DEFAULT_TIMEOUT, extra: Sequence[str] = (), runner: Path = RUNNER) -> Dict[str, Any]:
+def run_one(sample: Path, timeout: float = DEFAULT_TIMEOUT, extra: Sequence[str] = (), runner: Path = RUNNER,
+            workers: int = 1) -> Dict[str, Any]:
     started = time.monotonic()
     result: Dict[str, Any] = {"sample": str(sample)}
+    # the Ghidra export sizes its heap from the RAM it shares with the other workers (engine.ghidra.runner)
+    env = dict(os.environ, MALNEX_BATCH_WORKERS=str(max(1, workers)))
     try:
-        done = run_tree([sys.executable, "-I", str(runner), str(sample)] + list(extra), timeout)
+        done = run_tree([sys.executable, "-I", str(runner), str(sample)] + list(extra), timeout, env)
     except subprocess.TimeoutExpired:
         result["error"] = "timed out after {0:g} s".format(timeout)
     except OSError as exc:
@@ -98,17 +114,28 @@ def run_one(sample: Path, timeout: float = DEFAULT_TIMEOUT, extra: Sequence[str]
 
 def run(samples: Sequence[Path], workers: Optional[int] = None, timeout: float = DEFAULT_TIMEOUT, extra: Sequence[str] = (),
         on_result: Callable[[Dict[str, Any]], None] = lambda _item: None, runner: Path = RUNNER) -> List[Dict[str, Any]]:
-    """Results in input order; ``on_result`` is called for each as soon as it finishes."""
+    """Results in input order; ``on_result`` is called for each as soon as it finishes. A sample whose Ghidra export
+    ran out of memory beside other workers is run once more at the end, alone, with the whole heap share."""
     output: List[Optional[Dict[str, Any]]] = [None] * len(samples)
-    with ThreadPoolExecutor(max_workers=max(1, workers or default_workers())) as pool:
-        jobs = {pool.submit(run_one, sample, timeout, extra, runner): index for index, sample in enumerate(samples)}
+    count = max(1, workers or default_workers())
+    retry: List[int] = []
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        jobs = {pool.submit(run_one, sample, timeout, extra, runner, count): index for index, sample in enumerate(samples)}
         for job in as_completed(jobs):
             index = jobs[job]
             try:
                 output[index] = job.result()
             except Exception as exc:   # one sample never stops the batch
                 output[index] = {"sample": str(samples[index]), "error": "{0}: {1}".format(type(exc).__name__, exc)}
+            if count > 1 and _out_of_memory(output[index]):
+                retry.append(index)
+                continue
             on_result(output[index])
+    for index in retry:
+        again = run_one(samples[index], timeout, extra, runner, 1)
+        again["retried_alone"] = True
+        output[index] = again
+        on_result(again)
     return [item for item in output if item is not None]
 
 

@@ -13,7 +13,9 @@ count as author code. This step reads ``ghidra_raw.json`` and the sample's bytes
 Sources, in order: Ghidra FID, FLIRT signatures (python-flirt; capa's open-source sigs in runtime\\sigs and the optional
 ``tools.flirt_sig_dirs``), Go pclntab names (std / dependencies vs the main module from the build info), Rust panic
 Location / source paths, recognised runtime names, MinGW / libgcc / libstdc++ / CRT runtime strings, the CRT startup
-chain up to main / WinMain, then propagation (called only by library code, no author evidence). Entry points, exports,
+chain up to main / WinMain, junk in encrypted executable sections, then propagation (called only by library code, no
+author evidence) together with the structural rules (library-class vtables by RTTI, MSVC/MinGW linker islands), which
+mark only "quiet" functions (no API, no non-runtime string; see design.md). Entry points, exports,
 TLS callbacks, main / WinMain / DllMain, startup callees that may be DllMain, functions with author evidence and
 functions whose address author code takes are never propagated. With fewer than ``MIN_AUTHOR`` author functions left
 the propagation is undone; a binary never ends up without author code unless signatures / names identified all of it.
@@ -281,6 +283,149 @@ class _Program:
 
     def referenced_strings(self, entry: int) -> List[str]:
         return [self.strings[t] for t in self.data_refs.get(entry, ()) if t in self.strings]
+
+
+#: MFC / ATL / MSVC STL classes (the public MFC hierarchy): a vtable whose RTTI names one of them is library code.
+MFC_CLASS = re.compile(
+    r"^(?:CObject|CCmdTarget|CWnd|CWinApp\w*|CWinThread|CDocument|CView|CScrollView|CFormView|CFrameWnd\w*|CMDI\w+"
+    r"|CDialog\w*|CPropertyPage\w*|CPropertySheet\w*|CMFC\w+|CD2D\w+|C\w*RenderTarget|C\w*Exception|CArray|CList|CMap\w*"
+    r"|CPtr\w+|CObArray|CObList|CByteArray|CDWordArray|CWordArray|CUIntArray|CStringArray|CStringList|CGdiObject|CPen"
+    r"|CBrush|CFont|CBitmap|CPalette|CRgn|CDC|CClientDC|CPaintDC|CWindowDC|CMetaFileDC|CCmdUI|CTestCmdUI"
+    r"|CCommandLineInfo|CGestureConfig|CArchive|CFile|CMemFile|CStdioFile|CSharedFile|CRecentFileList|CDocTemplate"
+    r"|CSingleDocTemplate|CMultiDocTemplate|CDockablePane\w*|CPane\w*|CBasePane|CToolBar\w*|CStatusBar\w*|CControlBar"
+    r"|CReBar\w*|CDialogBar|CSplitterWnd\w*|COle\w+|CHtml\w+|CTooltipManager|CKeyboardManager|CMenuTearOffManager"
+    r"|CShellManager|CContextMenuManager|CUserToolsManager|CFrameImpl|CDockingManager|CDockState|CMiniFrameWnd"
+    r"|CPaneFrameWnd|CMultiPaneFrameWnd|CAnimateCtrl|CButton|CComboBox\w*|CEdit\w*|CListBox|CListCtrl|CListView"
+    r"|CTreeCtrl|CTreeView|CTabCtrl|CStatic|CScrollBar|CSliderCtrl|CSpinButtonCtrl|CProgressCtrl|CRichEdit\w*"
+    r"|CHeaderCtrl|CImageList|CToolTipCtrl|CDragListBox|CCheckListBox|CDateTimeCtrl|CMonthCalCtrl|CIPAddressCtrl"
+    r"|CLinkCtrl|CNetAddressCtrl|CPagerCtrl|CHotKeyCtrl|CCriticalSection|CMutex|CEvent|CSemaphore|CSyncObject"
+    r"|CSingleLock|CMultiLock|CHandleMap|CNoTrackObject|CThreadSlotData|C\w*Wrapper|CInternetSession|CHttp\w+|CFtp\w+"
+    r"|CInternet\w+|CAsyncSocket|CSocket\w*|CRecordset|CDatabase|CDao\w+|CDataExchange|CPropExchange|CTypeLibCache\w*"
+    r"|CSimpleList|CTypedSimpleList|CTaskDialog|CDataRecoveryHandler|CRestartManager\w*|CJumpList|CAppCommand\w*"
+    r"|CTaskbarList\w*|CAfx\w+|CSettingsStore\w*|CVisualManager\w*|CMemDC|CDrawingManager|CToolTipInfo|CImage)$")
+LIBRARY_NAMESPACE = ("@ATL@@", "@std@@", "@Concurrency@@", "@Microsoft@@", "@details@Concurrency@@", "@stdext@@")
+JUNK_ENTROPY = 7.2          # an executable section this random holds encrypted / compressed data, not code
+MIN_TABLE = 2               # pointers in a row that make a table (vtable, dispatch table)
+MAX_GAP = 4                 # unidentified functions between two library functions that count as one linker island
+
+
+def _same_block(raw: Dict[str, Any], first: int, second: int) -> bool:
+    for block in raw.get("blocks") or ():
+        if int(block["start"]) <= first < int(block["end"]):
+            return int(block["start"]) <= second < int(block["end"])
+    return False
+
+
+def _entropy(blob: bytes) -> float:
+    if not blob:
+        return 0.0
+    counts = [0] * 256
+    for byte in blob:
+        counts[byte] += 1
+    import math
+
+    total = len(blob)
+    return -sum(c / total * math.log2(c / total) for c in counts if c)
+
+
+def _block_bytes(block: Dict[str, Any], data: bytes, image: Image) -> bytes:
+    off = image.va_to_off(int(block["start"]))
+    return data[off:off + int(block["end"]) - int(block["start"])] if off >= 0 else b""
+
+
+def _pointer_tables(raw: Dict[str, Any], data: bytes, image: Image, functions: Dict[int, Any]) -> List[List[Tuple[int, int]]]:
+    """Runs of aligned pointers to function entries in the non-executable sections: ``[(slot va, function)]`` each.
+
+    The export keeps only references made by instructions, so a function reached through a vtable or a dispatch table
+    looked unreferenced; this reads those tables from the file (nothing runs)."""
+    import array
+
+    width, code = (8, "Q") if image.is64 else (4, "I")
+    tables: List[List[Tuple[int, int]]] = []
+    for block in raw.get("blocks") or ():
+        if block.get("execute") or not block.get("initialized") or block.get("name") in ("Headers", ".rsrc", ".reloc"):
+            continue
+        blob = _block_bytes(block, data, image)[:64 * 1024 * 1024]
+        blob = blob[:len(blob) // width * width]
+        values = array.array(code)
+        values.frombytes(blob)
+        start, run = int(block["start"]), []
+        for index, value in enumerate(values):
+            if value in functions:
+                run.append((start + index * width, value))
+                continue
+            if run:
+                tables.append(run)
+                run = []
+        if run:
+            tables.append(run)
+    return tables
+
+
+def _rtti_name(vtable: int, data: bytes, image: Image) -> str:
+    """MSVC: the mangled class name (``.?AVCWnd@@``) of the vtable at ``vtable`` (its slot -1 points to the
+    CompleteObjectLocator), or ""."""
+    width = 8 if image.is64 else 4
+
+    def read(va: int, size: int) -> bytes:
+        off = image.va_to_off(va)
+        return data[off:off + size] if off >= 0 else b""
+
+    raw_col = read(vtable - width, width)
+    if len(raw_col) != width:
+        return ""
+    col = struct.unpack("<Q" if image.is64 else "<I", raw_col)[0]
+    field = read(col + 12, 4)
+    if len(field) != 4:
+        return ""
+    descriptor = struct.unpack("<I", field)[0] + (image.image_base if image.is64 else 0)
+    name = read(descriptor + 2 * width, 256).split(b"\0")[0]
+    return name.decode("latin-1") if name.startswith((b".?AV", b".?AU")) else ""
+
+
+def _class_of(name: str) -> str:
+    """``CWnd`` from ``.?AVCWnd@@``; templates keep their ``?$`` head (``?$CArray``)."""
+    return name[4:].split("@")[0] if name else ""
+
+
+def _named_classes(functions: Dict[int, Any], lib: Dict[int, str], names: Dict[int, str]) -> Set[str]:
+    """Classes that own a library function by its mangled name (``?Free@CAtlStringMgr@ATL@@...``)."""
+    found: Set[str] = set()
+    for entry in lib:
+        name = names.get(entry) or str(functions[entry].get("name") or "")
+        if name.startswith("?") and not name.startswith("??_"):
+            parts = name.lstrip("?").split("@")
+            if len(parts) > 2 and re.fullmatch(r"\$?[A-Za-z_]\w*", parts[1] or ""):
+                found.add(parts[1])
+    return found
+
+
+def _junk_functions(raw: Dict[str, Any], data: bytes, image: Image, program: "_Program",
+                    protected: Set[int]) -> Dict[int, str]:
+    """Functions Ghidra cut out of encrypted / compressed bytes: inside an executable section with entropy of at
+    least ``JUNK_ENTROPY``, and reached by no function outside it (a packer stub that the program calls is kept)."""
+    found: Dict[int, str] = {}
+    for block in raw.get("blocks") or ():
+        if not block.get("execute") or not block.get("initialized"):
+            continue
+        start, end = int(block["start"]), int(block["end"])
+        if _entropy(_block_bytes(block, data, image)[:8 * 1024 * 1024]) < JUNK_ENTROPY:
+            continue
+        inside = {entry for entry in program.functions if start <= entry < end}
+        reached = {entry for entry in inside if entry in protected}
+        for entry in inside:
+            if any(c not in inside for c in program.callers.get(entry, set()) | program.takers.get(entry, set())):
+                reached.add(entry)
+        queue = deque(reached)
+        while queue:
+            for callee in program.calls.get(queue.popleft(), ()):
+                if callee in inside and callee not in reached:
+                    reached.add(callee)
+                    queue.append(callee)
+        name = re.sub(r"[^\x21-\x7e]", "_", str(block.get("name") or "?"))
+        for entry in inside - reached:
+            found[entry] = "junk:" + name
+    return found
 
 
 def _source_path(data: bytes, image: Image, address: int, strings: Dict[int, str]) -> str:
@@ -556,9 +701,49 @@ def identify(raw: Dict[str, Any], data: bytes, sample: Path, dirs: Sequence[str]
                 if callee not in lib and (main is None or len(_reach(program, callee, 6)) >= max(2, floor)):
                     protected.add(callee)
 
-    # 7. propagation: called only by library code, no author evidence
+    # 7. junk: functions decoded out of an encrypted executable section (not code anyone calls)
+    def quiet(entry: int) -> bool:
+        """No behaviour of its own that the later stages could cite: no API reference, no string but runtime text.
+        The structural rules (junk, vtable, island) only ever mark quiet functions."""
+        if program.apis.get(entry):
+            return False
+        return all(RUNTIME_STRINGS.search(text) for text in program.referenced_strings(entry) if len(text.strip()) >= 4)
+
+    for entry, source in _junk_functions(raw, data, image, program, protected).items():
+        if entry not in lib and entry not in author and quiet(entry):
+            lib[entry] = source
+
+    # 8. propagation, repeated until nothing changes:
+    #    a) called only by library code, no author evidence
+    #    b) a slot of a library class's vtable (MSVC RTTI names the class: ATL / std, MFC, or a class whose methods
+    #       FLIRT / FID named). Vtables of other classes are left alone: an author class's vtable holds its own
+    #       overrides next to the inherited library methods.
+    #    c) linker islands: referenced by nothing at all (no call, no address, no table) between two library
+    #       functions; MSVC links each library object file as one block.
     propagated: List[int] = []
     if settings.get("propagate", True):
+        tables = _pointer_tables(raw, data, image, functions) if image.kind == "pe" else []
+        table_refs: Dict[int, int] = {}
+        for table in tables:
+            for _slot, target in table:
+                table_refs[target] = table_refs.get(target, 0) + 1
+        vtables = []
+        for table in tables:
+            if len(table) >= MIN_TABLE:
+                name = _rtti_name(table[0][0], data, image)
+                if name:
+                    vtables.append((name, table))
+        order = sorted(e for e, f in functions.items() if not f.get("thunk"))
+
+        def spread(entry: int, source: str) -> bool:
+            if entry in lib or entry in protected or functions[entry].get("thunk"):
+                return False
+            if source != "propagated" and not quiet(entry):
+                return False
+            lib[entry] = source
+            propagated.append(entry)
+            return True
+
         changed, rounds = True, 0
         while changed and rounds < 64:
             changed, rounds = False, rounds + 1
@@ -566,11 +751,45 @@ def identify(raw: Dict[str, Any], data: bytes, sample: Path, dirs: Sequence[str]
                 if entry in lib or entry in protected or f.get("thunk"):
                     continue
                 incoming = (program.callers.get(entry, set()) | program.takers.get(entry, set())) - {entry}
-                if not incoming or not all(c in lib for c in incoming):
+                # junk "calls" are random bytes: they never make a real function library
+                if not incoming or not all(c in lib and not lib[c].startswith("junk:") for c in incoming):
                     continue
-                lib[entry] = "propagated"
-                propagated.append(entry)
-                changed = True
+                # a caller marked only by structure (vtable / island) carries no proof: then the callee must be quiet
+                structural = any(lib[c].startswith(("propagated:", "propagated*")) for c in incoming)
+                if structural and not quiet(entry):
+                    continue
+                changed |= spread(entry, "propagated*" if structural else "propagated")
+            classes = _named_classes(functions, lib, names)
+            for name, table in vtables:
+                cls = _class_of(name)
+                if not (cls in classes or MFC_CLASS.match(cls) or any(space in name for space in LIBRARY_NAMESPACE)):
+                    continue
+                for _slot, target in table:
+                    changed |= spread(target, "propagated:vtable")
+            # Rust / Go / Delphi codegen interleaves generic library code with the crate's own: islands only for MSVC / MinGW
+            index = 1 if toolchain in ("msvc", "mingw") else len(order)
+            while index < len(order) - 1:
+                if order[index] in lib:
+                    index += 1
+                    continue
+                end = index
+                while end < len(order) and order[end] not in lib and end - index < MAX_GAP:
+                    end += 1
+                gap = order[index:end]
+                before_lib = lib.get(order[index - 1], "")
+                after_lib = lib.get(order[end], "") if end < len(order) else ""
+                members = set(gap)
+
+                def inner(entry: int) -> bool:
+                    incoming = (program.callers.get(entry, set()) | program.takers.get(entry, set())) - {entry}
+                    return all(c in members or (c in lib and not lib[c].startswith("junk:")) for c in incoming)
+
+                if (before_lib and after_lib and not before_lib.startswith("junk:") and not after_lib.startswith("junk:")
+                        and all(entry not in protected and inner(entry) for entry in gap)
+                        and functions[gap[0]].get("end", 0) and _same_block(raw, order[index - 1], order[end])):
+                    for entry in gap:
+                        changed |= spread(entry, "propagated:island")
+                index = end
 
     def author_count() -> int:
         return sum(1 for e, f in functions.items() if e not in lib and not f.get("thunk"))
@@ -603,7 +822,7 @@ def identify(raw: Dict[str, Any], data: bytes, sample: Path, dirs: Sequence[str]
             key = "flirt" if source.startswith("flirt:") else source
             sources[key] = sources.get(key, 0) + 1
 
-    # 8. linked APIs: what author code reaches through library code
+    # 9. linked APIs: what author code reaches through library code
     depth = int(settings.get("link_depth", 4) or 0)
     linked_total = with_linked = 0
     for entry, f in functions.items():

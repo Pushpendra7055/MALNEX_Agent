@@ -101,6 +101,11 @@ def check(doctor: Doctor) -> Dict[str, Any]:
             doctor.run("7-Zip", [tools["seven_zip"], "i"], lambda done: tools["seven_zip"] if not done.returncode else "", WARN)
         else:
             doctor.add(WARN, "7-Zip", "not found: 7z, RAR, CAB and disk images stay closed")
+        if tools.get("upx"):
+            doctor.run("UPX", [tools["upx"], "--version"], lambda done: (done.stdout.splitlines() or [""])[0] + " (" + tools["upx"] + ")"
+                       if not done.returncode else "", WARN)
+        else:
+            doctor.add(WARN, "UPX", "not found: UPX-packed files are not unpacked (run setup.bat)")
         from engine.dotnet import deobfuscate
 
         if deobfuscate.tool(config):
