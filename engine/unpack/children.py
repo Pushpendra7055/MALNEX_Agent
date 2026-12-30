@@ -40,6 +40,16 @@ def _transform(ops: Optional[Sequence[Dict[str, Any]]], method: str) -> str:
     return "carved" if ops is not None else ("decoded" if method.startswith("recipe:") else "unknown")
 
 
+def known_library(data: bytes) -> str:
+    """What ``data`` is when it is a genuine known library DLL (pe_static.genuine_library), else ``""``."""
+    from ida_ai_malware_analyst_plugin.analysis.pe_static import genuine_library, parse_pe_bytes
+
+    try:
+        return genuine_library(parse_pe_bytes(data, path="", _nested=True))
+    except Exception:
+        return ""
+
+
 def candidates(case: Path) -> List[Dict[str, Any]]:
     """PE payloads of a case: ``{path, sha256, how, via}``, decrypted ones first, then the largest."""
     case = Path(case)
@@ -79,6 +89,8 @@ def candidates(case: Path) -> List[Dict[str, Any]]:
         if digest in seen or digest != item["sha256"] or len(data) < MIN_CHILD_BYTES or peeler.pe_header(data) is None:
             continue
         seen.add(digest)
+        if item["how"] == "carved" and known_library(data):
+            continue   # a bundled OpenSSL / libcurl / zlib DLL stored as-is: a dependency, not a payload worth a slot
         output.append(dict(item, size=len(data)))
     output.sort(key=lambda item: (order[item["how"]], -item["size"]))
     return output

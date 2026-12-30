@@ -85,6 +85,9 @@ def _unpack_step(reason: str) -> str:
     low = reason.lower()
     if ".net" in low or "il " in low:
         return "recover the protected IL (static string / resource keys first); a memory dump is [DYNAMIC] and needs the analyst's consent"
+    if "commercial protector" in low:
+        return ("judge the file by what drops or loads it (the parent case) and by its signer; the protected code needs a dump "
+                "after the protector finishes, which is [DYNAMIC] and needs the analyst's consent")
     if "installer" in low or "wrapper" in low:
         return "extract the embedded files and triage each one"
     if "visual basic" in low:

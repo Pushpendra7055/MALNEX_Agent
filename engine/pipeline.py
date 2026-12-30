@@ -76,7 +76,14 @@ def _build_rule(config: Dict[str, Any], triage: Any, copy: Path, case: Path, dot
     from engine.yara import builder
 
     if verdict["classification"] != "MALWARE":
-        return {"status": "skipped", "verification": "verdict is not MALWARE"}
+        # a draft from an earlier run that called the file MALWARE no longer applies: remove it
+        stale = [item for item in (case / "yara").glob("*") if item.is_file() and item.suffix in (".yar", ".json")] \
+            if (case / "yara").is_dir() else []
+        for item in stale:
+            item.unlink(missing_ok=True)
+        note = " (removed the earlier draft: {0})".format(", ".join(item.name for item in stale if item.suffix == ".yar")) \
+            if stale else ""
+        return {"status": "skipped", "verification": "verdict is not MALWARE" + note}
     if not config.get("yara", {}).get("auto_build", True):
         return {"status": "skipped", "verification": "yara.auto_build is off"}
     own = [hit.rule for hit in tuple(triage.outcome.rule_scan.hits) + tuple(unpack.rule_hits) if hit.user]

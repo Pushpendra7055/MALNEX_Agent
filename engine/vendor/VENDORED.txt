@@ -149,3 +149,18 @@ Local changes:
   analysis/verdict.py: payload_hidden_reason() packed text names the next step for the packer: UPX is unpacked by the
     triage (engine.unpack.static_unpack), other stubs point at unpack_tool.py status (recipe or mal_unpack); the triage
     text says "none in the score" instead of "no packing indicators" when only the packing assessment saw packing.
+- 2026-12-30 (0.4.2: 6BA3112E dual-use game launcher over-scored)
+  analysis/pe_static.py: genuine_library() / PeFacts.embedded_libraries: an embedded PE that is a real build of a known
+    library (_LIBRARY_EXPORTS with its full API, no payload exports, no stand-in signs; OpenSSL libcrypto/libssl, libcurl,
+    zlib ...) is an info finding (weight 0), not an embedded payload; only the first embedded payload weighs 10, each
+    further one EXTRA_EMBEDDED_PAYLOAD_WEIGHT (2) - a dropper of seven files was scored +70.
+  analysis/verdict.py: COMMERCIAL_PROTECTOR_SECTIONS (.themida, .winlice, .vmp0-2, .enigma1-2): MALWARE whose subtype is
+    only "Generic malicious" (no malware-specific behaviour, family or rule hit, masquerade or side-loading) under such a
+    protector becomes SUSPICIOUS-INCONCLUSIVE "Payload not visible" with the protector note; ".winlice" is a packer
+    section name.
+  analysis/packing.py: ".winlice" -> WinLicense with its own advice; duplicate advice lines are dropped.
+  analysis/rule_pack.py: RuleHit.pup / RuleHit.label; is_pup_rule(): meta classification PUP / PUA (or GRAYWARE, RISKWARE)
+    or a PUA_ / PUP_ rule name, like HKTL_ for hack tools.
+  analysis/verdict.py: a PUP rule hit is "known_pup_code" evidence (weight of a PUP family hint), not decisive malware code;
+    with no malware rule / family and no corroborated malware-specific behaviour the class is PUP/PUA "<malware_type> -
+    <rule>" (score held in the PUP band). Dotted X.509 / ASN.1 OIDs (2.5.4.x, 2.5.29.x, 2.16.840.x) are not IP indicators.
