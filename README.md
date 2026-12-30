@@ -132,6 +132,24 @@ samples, settings or your own rules). To remove MALNEX, delete the folder; after
 Settings: the defaults are in `config\pipeline.example.json`; put only what differs on this PC in `config\pipeline.json`.
 </details>
 
+## Three ways to use it
+
+The browser UI, the command line and the agents all drive the same engine and share `cases\`: a sample triaged in
+one shows up in the others.
+
+| Way | Start with | Good for |
+|---|---|---|
+| **Browser UI** | double-click `MALNEX-UI.bat`, or `malnex ui` | daily triage: drag and drop many files or paste folders, watch the queue, read verdict, triage, report, YARA and IOCs in coloured tabs |
+| **Command line** | `malnex triage <file>`, `malnex batch <folder> --recursive` | scripting, scheduled runs, large folders; one JSON line per sample as it finishes |
+| **Agent** | open the folder in Claude Code, Codex CLI or Gemini CLI and ask "triage C:\samples\x.exe" | investigation beyond the local verdict: unpacking, recipes, rules |
+
+Run `malnex path` once so `malnex` works from any cmd or PowerShell window (it adds the folder to your user PATH, no
+admin). Without it, call `C:\malnex\malnex.bat`, or `.\malnex` inside the folder in PowerShell.
+
+The UI listens on `127.0.0.1` only and needs the session link it prints (a token in the link and a cookie): other users
+of the PC and web pages cannot reach it. Dropped files are copied to `inbox\` first; the samples are never run. Several
+samples are triaged at once (as many as CPU and RAM allow, or `malnex ui --workers N`), each in its own process.
+
 ## What you get
 
 Each sample becomes `cases\<sha256>\`, holding everything an analyst or a ticket needs:
@@ -153,6 +171,8 @@ Supports PE (native and .NET), scripts, LNK, MSI, PDF, Office documents, archive
 |---|---|
 | `malnex triage <file> ...` | triage one or more files |
 | `malnex batch <folder> --recursive` | many files, one isolated process each |
+| `malnex ui [--workers N] [--port N]` | the browser UI on 127.0.0.1 (also `MALNEX-UI.bat`) |
+| `malnex path` | add malnex to your user PATH, once |
 | `malnex yara` | build, refine, verify and promote rules; coverage matrix |
 | `malnex recipe` | run a decryption recipe; annotate the Ghidra project |
 | `malnex unpack` | unpack a packed case: UPX statically (also automatic in triage), `mal_unpack` dumps behind the VM gate; unpacked images become child cases |

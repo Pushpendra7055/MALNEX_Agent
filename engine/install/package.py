@@ -21,7 +21,7 @@ from engine import __version__  # noqa: E402
 
 FOLDERS = ("engine", "families", "familydb", "ghidra_scripts", "profiles", "tools", "bin", ".agents/skills", ".claude/skills", ".claude/agents")
 FILES = ("config/pipeline.example.json", "rules/README.md", "rules/disabled.txt", ".gitignore")
-SKIP_FOLDERS = {"__pycache__", "obj", ".venv", "runtime", "cases", "reports"}
+SKIP_FOLDERS = {"__pycache__", "obj", ".venv", "runtime", "cases", "reports", "inbox"}
 SKIP_SUFFIXES = {".pyc", ".pdb", ".bak", ".new", ".part", ".log", ".sqlite-wal", ".sqlite-shm"}
 ROOT_SUFFIXES = {".py", ".md", ".bat", ".ps1", ".txt"}
 LOCAL_ONLY = {"claude.local.md", "agents.local.md"}

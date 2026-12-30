@@ -1,5 +1,6 @@
 cases/
 reports/
+inbox/
 runtime/
 dist/
 .venv/
