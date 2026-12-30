@@ -8,6 +8,6 @@ VENDOR = ROOT / "engine" / "vendor"
 if str(VENDOR) not in sys.path:
     sys.path.insert(0, str(VENDOR))
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 NAME = "MALNEX_Agent"
 TAGLINE = "Autonomous Malware Research"
