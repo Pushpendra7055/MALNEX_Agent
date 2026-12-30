@@ -62,7 +62,7 @@ Read `design.md` before changing the pipeline. It is the source of truth for lay
 - .NET deobfuscator: de4dot-cex (`runtime\de4dot`, from setup.bat) runs on obfuscated assemblies (ConfuserEx and others)
   before ILSpy. Static only: setup never unpacks its AssemblyServer helpers and strings are decrypted with `--strtyp emulate`.
   Never add the helpers or the `delegate` mode outside the emulation/dynamic gate.
-- CLIs: `malnex triage|batch|yara|recipe|fingerprint|ai`, or the scripts directly with `.venv\Scripts\python.exe -I`:
-  `run_triage.py`, `run_batch.py` (folders), `yara_tool.py`, `recipe_tool.py`, `fingerprint_tool.py`, `ai_tool.py`.
+- CLIs: `malnex triage|batch|yara|recipe|unpack|fingerprint|ai`, or the scripts directly with `.venv\Scripts\python.exe -I`:
+  `run_triage.py`, `run_batch.py` (folders), `yara_tool.py`, `recipe_tool.py`, `unpack_tool.py` (UPX statically; mal_unpack behind the gate), `fingerprint_tool.py`, `ai_tool.py`.
 - Check after a change: `malnex doctor --self-test`, then re-triage known cases and compare `final`. The test suites were removed on
   2026-12-25 at the owner's request.

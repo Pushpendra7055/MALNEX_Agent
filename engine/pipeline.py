@@ -509,6 +509,16 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
             item for item in table_facts["indicators"] if (item["kind"], item["value"]) not in known]
     verdict = _apply_family(_jsonable(verdict), _jsonable(family))
 
+    # whole-file static unpack (UPX): the unpacked image becomes a child case ("unpacked") planned below
+    from engine.unpack import static_unpack
+
+    unpacked = timed("static_unpack", lambda: static_unpack.auto(config, case))
+    if unpacked:
+        verdict["static_unpack"] = unpacked
+        verdict["notes"] = list(verdict.get("notes") or []) + ["static unpack ({0}): {1}{2}".format(
+            unpacked.get("packer"), unpacked.get("status"),
+            "; " + "; ".join(unpacked["tried"]) if unpacked.get("tried") and unpacked.get("status") != "unpacked" else "")]
+
     # child cases: decrypted / decoded / embedded executables, including a family pack's payloads
     planned = [(path, "") for path in children.plan(case, peeled.summary, depth=len(chain))]
     if children.depth_of(chain)[1]:

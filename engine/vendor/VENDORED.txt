@@ -145,3 +145,7 @@ Local changes:
     well-formed PKCS#7 (op gets unpad=true); key trials on a blob stop once one yields a PE.
   analysis/verdict.py: static finding "file_infector" (weight >= 30, engine.lang.prepender) is a strong malware-only
     behaviour on unsigned files; subtype "File infector (prepender)".
+- 2026-12-30 (unpack gaps: 4FCB4D8F packed stub, batch Ghidra errors)
+  analysis/verdict.py: payload_hidden_reason() packed text names the next step for the packer: UPX is unpacked by the
+    triage (engine.unpack.static_unpack), other stubs point at unpack_tool.py status (recipe or mal_unpack); the triage
+    text says "none in the score" instead of "no packing indicators" when only the packing assessment saw packing.

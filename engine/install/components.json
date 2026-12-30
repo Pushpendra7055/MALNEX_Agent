@@ -15,6 +15,11 @@
     "url": "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe",
     "sha256": "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc"
   },
+  "upx": {
+    "version": "5.3.1", "mb": 1, "file": "upx-5.3.1-win64.zip", "licence": "GPL-2.0+ with UPX exception",
+    "url": "https://github.com/upx/upx/releases/download/v5.3.1/upx-5.3.1-win64.zip",
+    "sha256": "9ff51d1646153b33e8c595b02a4f042fe76be6e7f0abcb752918373ac1f9af04"
+  },
   "seven_zip": {
     "version": "26.06", "mb": 2, "file": "7z2606-x64.exe", "licence": "LGPL-2.1, unRAR restriction",
     "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe",

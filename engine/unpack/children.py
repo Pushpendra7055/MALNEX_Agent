@@ -61,7 +61,14 @@ def candidates(case: Path) -> List[Dict[str, Any]]:
         how = "decrypted" if words & CIPHER_OPS or keyed else ("decoded" if words & DECODE_OPS else "carved")
         found.append({"path": case / "dotnet" / "payloads" / Path(str(item.get("file") or "-")).name, "sha256": item.get("sha256"),
                       "how": how, "via": "resource {0} ({1})".format(item.get("resource"), item.get("via"))})
-    order = {"decrypted": 0, "decoded": 1, "unknown": 2, "carved": 3}
+    # whole-file unpacks (static UPX, [DYNAMIC] mal_unpack dumps): the same program without its packer
+    from engine.unpack import static_unpack
+
+    for item in static_unpack.load_index(case):
+        found.append({"path": case / static_unpack.FOLDER / Path(str(item.get("file") or "-")).name,
+                      "sha256": item.get("sha256"), "how": "unpacked",
+                      "via": " ".join(part for part in (item.get("tag"), item.get("via")) if part)})
+    order = {"unpacked": 0, "decrypted": 1, "decoded": 2, "unknown": 3, "carved": 4}
     output, seen = [], {case.name.lower()}
     for item in found:
         try:
@@ -117,7 +124,7 @@ def combine(parent_verdict: Dict[str, Any], child_verdicts: Sequence[Dict[str, A
         return _raise_to_pup(output, children, pe)
     notes = list(output.get("notes") or [])
     blocker = _trusted(parent_verdict, pe)
-    usable = [item for item in hostile if item.get("how") in ("decrypted", "decoded")
+    usable = [item for item in hostile if item.get("how") in ("decrypted", "decoded", "unpacked")
               and int(item.get("confidence") or 0) >= MIN_CHILD_CONFIDENCE]
     best = max(usable or hostile, key=lambda item: int(item.get("confidence") or 0))
     text = "embedded {0} ({1}, {2}) is MALWARE: {3} {4}%".format(
@@ -147,7 +154,10 @@ def combine(parent_verdict: Dict[str, Any], child_verdicts: Sequence[Dict[str, A
     confidence = min(95, int(best["confidence"]))
     score = max(int(output.get("score") or 0), 80 if int(best.get("score") or 0) >= 80 else 65)
     label = "Malicious" if score >= 80 else "Likely malicious"
-    subtype = "{0} dropper".format(_base_subtype(best)) if _base_subtype(best) else "Dropper / loader"
+    if best.get("how") == "unpacked":   # the parent is this program, packed: same kind, not a dropper of it
+        subtype = _base_subtype(best) or "Generic malicious"
+    else:
+        subtype = "{0} dropper".format(_base_subtype(best)) if _base_subtype(best) else "Dropper / loader"
     output.update({
         "classification": "MALWARE", "subtype": subtype, "confidence": confidence, "score": score,
         "band": "malicious" if score >= 80 else "likely_malicious", "band_label": label, "raised_by_child": best.get("sha256"),
@@ -169,7 +179,8 @@ def _raise_to_pup(output: Dict[str, Any], children: Sequence[Dict[str, Any]], pe
     unwanted = [item for item in children if item.get("classification") in ("PUP/PUA", "PUP")]
     if not unwanted or output.get("classification") not in _PUP_RAISES:
         return output
-    best = max(unwanted, key=lambda item: (item.get("how") in ("decrypted", "decoded"), int(item.get("confidence") or 0)))
+    best = max(unwanted, key=lambda item: (item.get("how") in ("decrypted", "decoded", "unpacked"),
+                                           int(item.get("confidence") or 0)))
     child = _base_subtype(best) or "potentially unwanted program"
     text = "embedded {0} ({1}, {2}) is PUP: {3} {4}%".format(
         str(best.get("sha256"))[:12], best.get("how"), best.get("via"), child, best.get("confidence"))
@@ -179,7 +190,7 @@ def _raise_to_pup(output: Dict[str, Any], children: Sequence[Dict[str, Any]], pe
         blocker = blocker or "signature facts missing"
     elif blocker and _BUNDLED_PUP.search(child):
         blocker = ""        # an installer that carries a browser hijacker / adware is a bundler of it
-    if blocker or best.get("how") not in ("decrypted", "decoded") or int(best.get("confidence") or 0) < MIN_CHILD_CONFIDENCE:
+    if blocker or best.get("how") not in ("decrypted", "decoded", "unpacked") or int(best.get("confidence") or 0) < MIN_CHILD_CONFIDENCE:
         output["notes"] = notes + [text + "; verdict not raised to PUP: " + (blocker or "it was only carved, or below {0}%".format(
             MIN_CHILD_CONFIDENCE))]
         return output

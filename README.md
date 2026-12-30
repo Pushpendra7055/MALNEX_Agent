@@ -155,6 +155,7 @@ Supports PE (native and .NET), scripts, LNK, MSI, PDF, Office documents, archive
 | `malnex batch <folder> --recursive` | many files, one isolated process each |
 | `malnex yara` | build, refine, verify and promote rules; coverage matrix |
 | `malnex recipe` | run a decryption recipe; annotate the Ghidra project |
+| `malnex unpack` | unpack a packed case: UPX statically (also automatic in triage), `mal_unpack` dumps behind the VM gate; unpacked images become child cases |
 | `malnex fingerprint` | match and store function fingerprints |
 | `malnex ai` | evidence-checked verdicts and AI sign-in (`providers`, `login`, `logout`, `test`) |
 | `malnex agents` | keep the three agents' skills and MCP entries in step |
