@@ -198,6 +198,15 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
         step = "check the case logs and re-run the triage"
     image = _unpacked_child(verdict)
     pending = _pending_unpack(verdict) if image is None else ""
+    unpack = verdict.get("static_unpack") if isinstance(verdict.get("static_unpack"), dict) else {}
+    lost = image is None and not pending and str(unpack.get("status") or "").startswith("unpacked") and final == CLEAN
+    if lost:
+        # unpacked, but the unpacked program got no verdict (its analysis failed or is still running): what was read is
+        # the packer stub, which is never a reason for CLEAN
+        final, reason = INCONCLUSIVE, ("packed with {0} and unpacked, but the unpacked program has no verdict yet: only the "
+                                       "packer stub was read, which says nothing about the program").format(unpack.get("packer") or "a packer")
+        step = "re-triage this case (the unpacked program is analysed first and decides the verdict)"
+        warnings.insert(0, "not clean: the unpacked program was not analysed")
     if pending:
         # a known packer that was not unpacked: what was analysed is its stub, not the program
         dynamic = (verdict.get("static_unpack") or {}).get("method") == "dynamic"
@@ -209,10 +218,14 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
         if final in (MALWARE, PUP):
             warnings.insert(0, "packed with {0} and not unpacked: the program itself was not analysed yet".format(pending))
         else:
-            final, reason = INCONCLUSIVE, ("packed with {0} and not unpacked: only the packer stub was analysed, which says "
-                                           "nothing about the program").format(pending)
-            warnings = [item for item in warnings if not item.startswith(_PACKED_WARNINGS)]
-            warnings.insert(0, "not clean: the packed program was not analysed")
+            final, reason = INCONCLUSIVE, ("packed with {0}: not analysed yet. Only the packer stub is visible, and it says "
+                                           "nothing about the program, so it was not decompiled; unpack it first").format(pending)
+            warnings = [item for item in warnings if not item.startswith(_PACKED_WARNINGS + ("the local engine called this",))]
+            warnings.insert(0, "not clean: the packed program was not analysed yet")
+            tried = ((verdict.get("static_unpack") or {}).get("learned_failed") or [])[:1]
+            if tried:
+                reason += ". The learned recipe {0} recognised this packer but did not unpack this file: {1}".format(
+                    tried[0].get("id"), tried[0].get("reason"))
     if image is not None and final not in (MALWARE, PUP):
         # a whole-file unpack (UPX): the parent is this same program, packed. Its verdict is the unpacked program's
         # (a MALWARE or PUP child already raised the parent in children.combine)
@@ -314,49 +327,57 @@ CHECKED_BEHAVIOUR = (("credential theft", {"credential_theft"}), ("keylogging", 
                      ("anti-analysis", {"anti_analysis", "anti_debug", "evasion", "evasive_code"}))
 
 
+def _functionality(verdict: Dict[str, Any]) -> str:
+    """The "what it does" paragraph (older cases stored a list of lines)."""
+    value = verdict.get("functionality")
+    return "; ".join(map(str, value)) if isinstance(value, list) else str(value or "")
+
+
+def _join(items: List[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " or " + items[-1]
+
+
 def justify(verdict: Dict[str, Any], facts: Dict[str, Any], image: Optional[Dict[str, Any]] = None) -> List[str]:
     """Why a file is CLEAN: what was examined and what was found, one checkable line each."""
-    lines: List[str] = ["what it does: " + item for item in verdict.get("functionality") or ()]
-    if verdict.get("shows_text"):
-        lines.append("text its own code uses: " + "; ".join('"{0}"'.format(item) for item in verdict["shows_text"][:3]))
-    if lines:
-        lines.append("these calls serve the program's stated purpose; none of them is part of harmful behaviour (below)")
+    lines: List[str] = []
+    if _functionality(verdict):
+        lines.append(_functionality(verdict) + " None of this is harmful behaviour (checked below).")
     if image is not None:
-        lines.append("the packed file was unpacked ({0}); the unpacked program, child case {1}, was analysed in full and is "
-                     "clean: its own justification is in that case".format(image.get("via") or "static unpack",
+        lines.append("Packed: unpacked ({0}); the unpacked program (child case {1}) was analysed in full and is clean, "
+                     "with its own justification there.".format(image.get("via") or "static unpack",
                                                                            str(image.get("sha256") or "")[:12]))
     total, author = int(verdict.get("total_functions") or 0), int(verdict.get("author_functions") or 0)
+    checks: List[str] = []
     if total:
-        lines.append("code read: {0} author function(s) of {1} ({2}); library code identified and set aside".format(
-            author, total, verdict.get("language") or "unknown language"))
+        checks.append("{0} of {1} functions are its own code and were read ({2})".format(author, total, verdict.get("language") or "unknown language"))
     elif (verdict.get("dotnet") or {}).get("code_visible"):
-        lines.append(".NET code read: the managed method bodies were decompiled and checked")
+        checks.append("its .NET code was decompiled and read")
+    rules = verdict.get("family_rules") or []
+    checks.append("no YARA or family rule matched" if not rules else "only these rules matched: " + ", ".join(
+        str(item.get("rule")) for item in rules[:4] if isinstance(item, dict)))
+    layers = facts.get("layers") or {}
+    if isinstance(layers, dict) and layers.get("layers") is not None:
+        hidden = len(layers.get("final_payloads") or []) + len(layers.get("hidden_indicators") or [])
+        checks.append("no hidden payload in {0} layer(s)".format(layers.get("layers")) if not hidden else
+                      "{0} hidden item(s) in {1} layer(s), all checked".format(hidden, layers.get("layers")))
+    packing = verdict.get("packing_indicators") or []
+    checks.append("the code is not packed or encrypted" if not packing else "packing signals checked: " + "; ".join(map(str, packing[:2])))
+    kids = [item for item in verdict.get("children") or () if isinstance(item, dict)]
+    if kids:
+        checks.append("{0} embedded file(s) triaged: {1}".format(len(kids), ", ".join(
+            "{0} {1}".format(str(item.get("sha256") or "")[:12], item.get("classification") or "?") for item in kids[:4])))
+    lines.append("Checked: " + "; ".join(checks) + ".")
     cats = {str(item) for item in verdict.get("categories") or ()}
     absent = [label for label, names in CHECKED_BEHAVIOUR if not names & cats]
     present = [label for label, names in CHECKED_BEHAVIOUR if names & cats]
     if absent:
-        lines.append("no evidence of: " + ", ".join(absent))
-    if present:
-        lines.append("seen but too weak to matter (see the weak indicators): " + ", ".join(present))
-    rules = verdict.get("family_rules") or []
-    lines.append("no YARA or family rule matched" if not rules else "rules matched only: " + ", ".join(
-        str(item.get("rule")) for item in rules[:4] if isinstance(item, dict)))
-    layers = facts.get("layers") or {}
-    if isinstance(layers, dict) and layers.get("layers") is not None:
-        lines.append("layer peel: {0} layer(s), {1} hidden payload(s), {2} hidden indicator(s)".format(
-            layers.get("layers"), len(layers.get("final_payloads") or []), len(layers.get("hidden_indicators") or [])))
-    packing = verdict.get("packing_indicators") or []
-    lines.append("no packing or encryption of the code" if not packing else "packing signals checked: " + "; ".join(map(str, packing[:3])))
-    kids = [item for item in verdict.get("children") or () if isinstance(item, dict)]
-    if kids:
-        lines.append("{0} embedded / recovered file(s) triaged: {1}".format(len(kids), ", ".join(
-            "{0} {1}".format(str(item.get("sha256") or "")[:12], item.get("classification") or "?") for item in kids[:5])))
-    for weight, text in weights(verdict.get("mitigating")):
-        if weight < 0:
-            lines.append("supports clean ({0}): {1}".format(weight, text))
+        lines.append("No evidence of " + _join(absent) + "." + (" Weak signs of {0} only.".format(_join(present)) if present else ""))
+    good = [text for weight, text in weights(verdict.get("mitigating")) if weight < 0]
     weak = [text for weight, text in weights(verdict.get("evidence")) if 0 < weight]
-    if weak:
-        lines.append("weak indicators seen and judged ordinary (score {0}/100): {1}".format(verdict.get("score", 0), "; ".join(weak[:3])))
+    if good or weak:
+        lines.append(" ".join(part for part in (
+            "Supports clean: " + "; ".join(good[:3]) + "." if good else "",
+            "Judged ordinary (score {0}/100): {1}.".format(verdict.get("score", 0), "; ".join(weak[:2])) if weak else "") if part))
     if verdict.get("ai_cleared"):
         lines.append("AI review of the code (every finding confirmed by the engine): " + str(verdict.get("model_rationale") or "")[:300])
         for item in verdict.get("ai_findings") or []:

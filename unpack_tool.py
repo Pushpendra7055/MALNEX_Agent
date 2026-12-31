@@ -49,8 +49,9 @@ def retriage(case: Path, extra: tuple = ()) -> dict:
     old_hits = _hits(case)
     started = time.monotonic()
     print("[retriage] analysing again with the current rules (Ghidra export kept)", file=sys.stderr, flush=True)
+    # stderr passes through: the pipeline's [step] lines reach the UI's live status while it runs
     done = subprocess.run([sys.executable, "-I", str(ROOT / "run_triage.py"), str(case / "sample.bin"), "--fresh", *extra],
-                          stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     verdict = _read(case / "verdict.json")
     try:
         line = json.loads((done.stdout or "").strip().splitlines()[-1])

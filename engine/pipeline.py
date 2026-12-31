@@ -13,6 +13,7 @@ import json
 import re
 import shutil
 import stat
+import sys
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -304,12 +305,18 @@ def _learned_unpack(case: Path, copy: Path, cases_dir: Optional[Path], rescan: b
     except Exception as exc:  # never blocks the verdict
         timings["learned_recipes_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
         return None
+    failed: List[Dict[str, str]] = []
     for path, via in outputs:
         if peeler.pe_header(path.read_bytes()[:1 << 16]) is None or not children.depth_of(chain + (case.name,))[1]:
+            failed.append({"id": next((item.get("id") for item in done if path.name.startswith(str(item.get("id")))), "?"),
+                           "reason": "its output is not a PE program"})
             continue
+        progress("a learned recipe decrypted it: now analysing the decrypted program", chain)
         result = _child(path, path.name, cases_dir, rescan, chain + (case.name,))
         verdict = result.get("verdict") or {}
         if result.get("error") or not verdict.get("classification"):
+            failed.append({"id": next((item.get("id") for item in done if path.name.startswith(str(item.get("id")))), "?"),
+                           "reason": "the decrypted program could not be analysed: " + str(result.get("error") or "no verdict")[:120]})
             continue
         record = {"sha256": file_hashes(path)["sha256"], "how": "unpacked", "via": via, "case": result.get("case", ""),
                   "classification": verdict.get("classification", ""), "subtype": verdict.get("subtype", ""),
@@ -317,7 +324,30 @@ def _learned_unpack(case: Path, copy: Path, cases_dir: Optional[Path], rescan: b
         entry = next((item for item in done if item.get("sha256") == record["sha256"]), {})
         return ({"status": "unpacked by a learned recipe", "packer": "known to the knowledge base ({0})".format(entry.get("id") or "learned recipe"),
                  "method": "learned", "via": via, "file": path.name, "recipe": entry.get("id", "")}, [record])
-    return None
+    try:
+        failed += learned_lib.misses(case, copy.read_bytes())
+    except Exception as exc:  # never blocks the verdict
+        timings["learned_recipes_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
+    return ({"failed": failed}, []) if failed else None
+
+
+#: what each pipeline step is doing, for the live status line of a running job (stderr; stdout keeps the JSON)
+STEP_TEXT = {
+    "static_unpack": "checking for a known packer",
+    "unpacked_first": "unpacked: now analysing the unpacked program",
+    "signatures": "scanning with the YARA and family rules",
+    "layer_peel": "peeling layers (decrypt, decompress, decode, carve)",
+    "dotnet": "reading the .NET code",
+    "overview": "decompiling with Ghidra (the longest step)",
+    "local_verdict": "weighing the evidence",
+    "children": "analysing the files recovered from it",
+    "family": "running the family packs",
+}
+
+
+def progress(text: str, chain: Tuple[str, ...] = ()) -> None:
+    """One status line: ``[step] ...``, indented per child level (the UI shows the latest)."""
+    print("[step] {0}{1}".format("child: " * len(chain), text), file=sys.stderr, flush=True)
 
 
 def _dynamic_image(case: Path) -> Optional[Path]:
@@ -346,7 +376,14 @@ def _emulated_unpack(config: Dict[str, Any], case: Path, unpacked: Dict[str, Any
         packer = "UPX" if unpacked.get("packer") == "UPX" else emu_unpack.known_packer(data)
         if not packer:
             return {}
-        result = emu_unpack.auto(config, case, packer, case.name if case.name in EMULATE_CONFIRMED else "")
+        confirm = case.name if case.name in EMULATE_CONFIRMED else ""
+        if confirm or (config.get("emulation") or {}).get("auto_unpack") is True:
+            progress("packed with {0}: unpacking by emulation (only the stub runs, it stops at the original entry point)".format(packer), chain)
+        result = emu_unpack.auto(config, case, packer, confirm)
+        if str(result.get("status") or "").startswith("unpacked"):
+            progress("unpacked {0}: {1}".format(packer, result.get("status")), chain)
+        elif confirm:
+            progress("the emulated unpack of {0} did not finish: {1}".format(packer, str(result.get("status"))[:120]), chain)
     except Exception as exc:   # never stops the triage
         return {"status": "error: {0}: {1}".format(type(exc).__name__, str(exc)[:200]), "method": "emulated"}
     result["method"] = "emulated"
@@ -423,8 +460,10 @@ def _packed_pending(config: Dict[str, Any], case: Path, copy: Path, original: st
     from engine.unpack import children
 
     started = time.monotonic()
+    progress("packed with {0}: not unpacked, so the stub is not analysed".format(hold.get("packer") or "a packer"), chain)
     records: List[Dict[str, Any]] = []
-    for path in children.plan(case, peeled.summary, depth=len(chain)) if children.depth_of(chain)[1] else []:
+    summary = peeled.summary if peeled is not None else {}
+    for path in children.plan(case, summary, depth=len(chain)) if children.depth_of(chain)[1] else []:
         done = _child(path, path.name, cases_dir, rescan, chain + (case.name,))
         records.append(dict(children.child_record(case, path, done), error=done.get("error", "")))
     timings["children"] = round(time.monotonic() - started, 2)
@@ -434,8 +473,8 @@ def _packed_pending(config: Dict[str, Any], case: Path, copy: Path, original: st
         "headline": "Packed with {0}: unpack it first (the packer stub is not analysed)".format(packer),
         "family_rules": [{"rule": hit.rule, "family": hit.family, "source": hit.source, "user": hit.user, "functions": []}
                          for hit in rules.hits],
-        "final_payloads": peeled.summary.get("final_payloads", []),
-        "hidden_indicators": peeled.summary.get("hidden_indicators", []),
+        "final_payloads": summary.get("final_payloads", []),
+        "hidden_indicators": summary.get("hidden_indicators", []),
         "decided_by": "local", "ai_raised": False, "static_unpack": dict(hold),
         "yara": {"status": "skipped", "reason": "the packed file waits for its unpack: the rule belongs to the unpacked program"},
         "notes": ["{0}: {1}; the stub was not analysed (Ghidra skipped)".format(packer, hold.get("status"))],
@@ -445,7 +484,7 @@ def _packed_pending(config: Dict[str, Any], case: Path, copy: Path, original: st
                 for item in getattr(pe, "sections", ())]
     facts = {"engine": __version__, "original_path": original, "hashes": hashes, "route": "packed-pending",
              "pe_extras": extras, "packing": {"packer": packer, "unpack": hold, "sections": sections},
-             "rule_scan": rules, "layers": peeled.summary, "timings": timings}
+             "rule_scan": rules, "layers": summary, "timings": timings}
     text = "{0}\n\n{1}".format(verdict["headline"], verdict["notes"][0])
     for item in sections:
         text += "\n  section {0}: entropy {1}{2}".format(item["name"], item["entropy"], ", executable" if item["executable"] else "")
@@ -484,7 +523,7 @@ def _packed_wrapper(config: Dict[str, Any], case: Path, copy: Path, original: st
                           " decrypted by a learned recipe " + tag if unpacked.get("method") == "learned" else " unpacked statically")
     keys = ("classification", "subtype", "confidence", "score", "band", "band_label", "family_hints", "evidence",
             "confidence_factors", "language", "hidden_indicators", "final_payloads", "fingerprint_matches",
-            "functionality", "shows_text", "categories")
+            "functionality", "functionality_detail", "shows_text", "categories")
     verdict = {key: shown[key] for key in keys if key in shown}
     verdict.update({key: child[key] for key in ("classification", "subtype", "confidence", "score") if child.get(key)})
     verdict.update(
@@ -544,6 +583,7 @@ def _finish(config: Dict[str, Any], case: Path, verdict: Dict[str, Any], facts: 
     plain = _jsonable(facts)
     verdict = dict(_jsonable(verdict), engine=__version__, engine_build=engine_build(), inputs=analysis_inputs(config))
     verdict = final_verdict.finalize(_keep_ai(case, verdict), plain)
+    progress("verdict: {0}{1}".format(verdict.get("final"), " (" + str(verdict.get("subtype")) + ")" if verdict.get("subtype") else ""), chain)
     _write(case / "facts.json", plain)
     _write(case / "verdict.json", verdict)
     earlier_ai = bool(verdict.get("ai_findings")) and (case / "ai.json").is_file()
@@ -663,6 +703,8 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
 
     def timed(label: str, action: Callable[[], Any]) -> Any:
         started = time.monotonic()
+        if label in STEP_TEXT:
+            progress(STEP_TEXT[label], chain)
         try:
             return action()
         finally:
@@ -703,6 +745,25 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
     known = {hit.family for hit in rules.hits}
     pe = parse_pe_file(str(copy)) if hashes["is_pe"] else None
 
+    # packed and not unpacked (no consent for the emulated unpack yet, or a custom crypter that needs mal_unpack): the
+    # stub is not analysed (no layer peel, no Ghidra on it: both would take minutes on packed data and say nothing about
+    # the program); rule hits and files recovered statically before are still reported
+    hold = _hold_for_unpack(config, copy, pe, unpacked, rules) if case.name not in ANALYSE_STUB else {}
+    if hold and not early:
+        # the knowledge base knows this packer / crypter: an active learned recipe decrypts the program statically, so
+        # it is analysed in full as the unpacked child and decides the verdict (no unpack, no approval, no stub analysis)
+        decoded = _learned_unpack(case, copy, cases_dir, rescan, chain, timings)
+        if decoded and decoded[1]:
+            decoded[0]["packer"] = str(hold.get("packer") or "packer")
+            return _packed_wrapper(config, case, copy, original, hashes, extras, decoded[0], decoded[1], timings, chain)
+        if decoded:   # a learned recipe recognised this packer / crypter but could not unpack this file: say so
+            hold = dict(hold, learned_failed=decoded[0]["failed"], status="{0}; the learned recipe {1} recognised it but "
+                        "did not unpack it ({2})".format(hold.get("status"), decoded[0]["failed"][0]["id"],
+                                                         decoded[0]["failed"][0]["reason"]))
+    if hold and not early:
+        return _packed_pending(config, case, copy, original, hashes, extras, hold, rules, None, pe, timings, cases_dir,
+                               rescan, chain)
+
     # L1b: static layer peel (decrypt / decompress / decode / carve) + rule rescan of the layers
     def peel() -> Any:
         try:
@@ -719,20 +780,6 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
     if not hashes["is_pe"]:
         return _run_nonpe(config, copy, case, name or Path(original).name, original, hashes, rules, peeled, timings, cases_dir,
                           rescan, chain)
-
-    # packed and not unpacked (no consent for the emulated unpack yet, or a custom crypter that needs mal_unpack): the
-    # stub is not analysed (no Ghidra on it); rule hits and statically recovered payloads are still reported
-    hold = _hold_for_unpack(config, copy, pe, unpacked, rules) if case.name not in ANALYSE_STUB else {}
-    if hold and not early:
-        # the knowledge base knows this packer / crypter: an active learned recipe decrypts the program statically, so
-        # it is analysed in full as the unpacked child and decides the verdict (no unpack, no approval, no stub analysis)
-        decoded = _learned_unpack(case, copy, cases_dir, rescan, chain, timings)
-        if decoded:
-            decoded[0]["packer"] = str(hold.get("packer") or "packer")
-            return _packed_wrapper(config, case, copy, original, hashes, extras, decoded[0], decoded[1], timings, chain)
-    if hold and not early:
-        return _packed_pending(config, case, copy, original, hashes, extras, hold, rules, peeled, pe, timings, cases_dir,
-                               rescan, chain)
 
     # .NET route: IL assessment, resources peeled with keys from the IL, embedded assemblies, ILSpy C#
     from engine.dotnet import overview as il_overview, route as dotnet_route
@@ -931,8 +978,9 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
         from engine.analysis import functionality
 
         shown = _jsonable(summary)
-        verdict["functionality"] = functionality.describe(shown, pe)
         verdict["shows_text"] = functionality.text_examples(shown)
+        verdict["functionality"] = functionality.paragraph(shown, pe, verdict["shows_text"])
+        verdict["functionality_detail"] = functionality.describe(shown, pe)
     except Exception as exc:  # never blocks the verdict
         timings["functionality_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
     # the behaviour categories the evidence stands for: final_verdict decides a SUSPICIOUS file from them

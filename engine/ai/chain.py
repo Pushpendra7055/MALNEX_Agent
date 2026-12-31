@@ -35,7 +35,7 @@ def _triage(case: Path, extra: List[str], step: Callable[[str], None]) -> int:
 
     step("re-triage {0} {1}".format(case.name[:12], " ".join(extra)).strip())
     done = subprocess.run([sys.executable, "-I", str(ROOT / "run_triage.py"), str(case / "sample.bin"), "--fresh"] + extra,
-                          stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     return done.returncode
 
 

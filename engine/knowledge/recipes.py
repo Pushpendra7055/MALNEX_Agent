@@ -133,6 +133,28 @@ def run_one(entry: Dict[str, Any], blob: bytes) -> Tuple[Optional[bytes], str]:
     return done.output, "{0} ({1})".format(kind, detail)
 
 
+def misses(case: Path, data: bytes) -> List[Dict[str, str]]:
+    """Active recipes whose detector recognised this file but that gave no usable output: [{"id", "reason"}]."""
+    out: List[Dict[str, str]] = []
+    for _path, entry in knowledge.entries("recipes"):
+        detector = entry.get("detector") or {}
+        where = [str(x) for x in detector.get("where") or ("file", "layers", "resources", "children")]
+        reasons = []
+        for source, blob in _blobs(case, data, where):
+            try:
+                output, reason = run_one(entry, blob)
+            except Exception as exc:  # a bad entry never blocks the pipeline
+                output, reason = None, "error: {0}".format(str(exc)[:120])
+            if output is not None:
+                reasons = []
+                break
+            if reason != "detector did not fire":
+                reasons.append("{0}: {1}".format(source, reason))
+        if reasons:
+            out.append({"id": str(entry.get("id")), "reason": "; ".join(reasons[:2])[:300]})
+    return out
+
+
 def apply(case: Path, data: bytes) -> Tuple[List[Tuple[Path, str]], List[Dict[str, Any]]]:
     """Run every active recipe on the case's blobs; ([(child path, via)], facts)."""
     outputs: List[Tuple[Path, str]] = []

@@ -419,7 +419,12 @@ class Queue:
             lines = job.setdefault("live", [])
             lines.append(line[:300])
             del lines[:-40]
-            job["step"] = line[:200]
+            # the status line shows the engine's own step lines ([step] / [AI] / [retriage]), not tool logs (Ghidra ...)
+            match = re.match(r"\[(step|AI|retriage|unpack|dynamic|emulate)\]\s*(.*)", line.strip())
+            if match:
+                job["step"] = (match.group(2) if match.group(1) == "step" else line.strip())[:200]
+            elif not job.get("step"):
+                job["step"] = line[:200]
 
     def live_action(self, kind: str, sha: str) -> Optional[Dict[str, Any]]:
         """The queued or running job of this kind on this case, if there is one."""

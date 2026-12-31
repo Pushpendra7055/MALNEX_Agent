@@ -88,7 +88,7 @@
   [data-theme="light"] .theme .moon { opacity: 0; transform: rotate(90deg) scale(.5); }
 
   /* ---------- layout ---------- */
-  main { display: grid; grid-template-columns: 390px minmax(0, 1fr); gap: 20px; padding: 20px 26px 30px; }
+  main { display: grid; grid-template-columns: 480px minmax(0, 1fr); gap: 20px; padding: 20px 26px 30px; }
   section { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px;
             box-shadow: var(--shadow); backdrop-filter: blur(6px); animation: rise .45s ease both; }
   section::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 2px; border-radius: 14px 14px 0 0;
@@ -153,7 +153,12 @@
   thead th { position: sticky; top: 0; z-index: 1; background: var(--panel-solid); }
   table.jobs { table-layout: fixed; }
   table.jobs td { white-space: nowrap; }
-  table.jobs td.name { white-space: normal; overflow-wrap: anywhere; }
+  table.jobs td.name { white-space: nowrap; overflow: hidden; }
+  /* the sample name on one line: its start shows, the rest scrolls sideways (full name on hover) */
+  table.jobs .nm { display: block; overflow-x: auto; white-space: nowrap; scrollbar-width: thin; padding-bottom: 2px; }
+  table.jobs .nm::-webkit-scrollbar { height: 4px; }
+  table.jobs .qstep { font-size: 11px; color: var(--muted); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  table.jobs .nm::-webkit-scrollbar-thumb { background: var(--line); border-radius: 2px; }
   th { text-align: left; color: var(--faint); font: 700 10.5px var(--mono); text-transform: uppercase; letter-spacing: 1px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
   td { padding: 8px 10px; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); vertical-align: top; transition: background .15s; }
   tbody tr:last-child td { border-bottom: 0; }
@@ -524,11 +529,11 @@ function renderJobs() {
     const time = job.seconds ? `${Math.round(job.seconds)} s` : job.state === "running" ? `${Math.round(Date.now() / 1000 - job.started)} s` : "";
     const why = job.error || result.error || job.note || "";
     const title = why ? ` title="${esc(why)}"` : "";
-    const bar = job.state === "running" ? `<div class="bar"></div>` : "";
+    const bar = job.state === "running" ? `<div class="bar"></div>${job.step ? `<div class="qstep" title="${esc(job.step)}">${esc(job.step)}</div>` : ""}` : "";
     const kind = KIND[job.kind] ? `<span class="kind">${KIND[job.kind]}</span>` : "";
     const cancel = live(job) ? `<button class="x" data-cancel="${job.id}" type="button" title="${job.state === "running" ? "stop it (ends the whole process tree)" : "take it out of the queue"}">Cancel</button>`
       : `<button class="x" data-drop="${job.id}" type="button" title="remove this finished job from the list (the case stays)">Remove</button>`;
-    return `<tr class="${job.case ? "click" : ""}" data-sha="${esc(job.case || "")}"${title}><td class="name">${kind}${esc(job.name)}${bar}</td><td>${label}</td><td class="mono">${time}</td><td class="pin">${cancel}</td></tr>`;
+    return `<tr class="${job.case ? "click" : ""}" data-sha="${esc(job.case || "")}"${title}><td class="name"><span class="nm" title="${esc(job.name)}">${kind}${esc(job.name)}</span>${bar}</td><td>${label}</td><td class="mono">${time}</td><td class="pin">${cancel}</td></tr>`;
   });
   $("jobs").innerHTML = rows.join("") || `<tr><td colspan="4" class="empty">queue empty &middot; add samples and press Start triage</td></tr>`;
   const running = state.jobs.filter((job) => job.state === "running").length;
@@ -674,7 +679,7 @@ function renderPane(item) {
       <dt>Confidence</dt><dd>${conf(item.confidence)} ${item.score != null ? '<span class="mono">&middot; score ' + esc(item.score) + "/100</span>" : ""}</dd>
       <dt>Reason</dt><dd>${highlight(item.reason || "-", HL_OUTPUT)}</dd>
       <dt>Next step</dt><dd>${esc(item.next_step || "-")}</dd>
-      ${(item.functionality || []).length && item.final !== "CLEAN" ? `<dt>What it does</dt><dd><ul>${item.functionality.map((line) => `<li>${highlight(line, HL_OUTPUT)}</li>`).join("")}</ul></dd>` : ""}
+      ${item.functionality && item.final !== "CLEAN" ? `<dt>What it does</dt><dd>${highlight([].concat(item.functionality).join("; "), HL_OUTPUT)}</dd>` : ""}
       ${(item.justification || []).length ? `<dt>Why clean</dt><dd><ul>${item.justification.map((line) => `<li>${highlight(line, HL_OUTPUT)}</li>`).join("")}</ul></dd>` : ""}
       ${chain.length ? `<dt>Chain</dt><dd>${chain.map((node) => `<a href="#" class="chainlink" data-open="${esc(node.record.sha256)}" style="margin-left:${(node.depth - 1) * 16}px;display:block">&#8627; ${badge(node.item ? vkey(node.item) : ENGINE_CLASS[node.record.classification] || "ERROR")} ${esc(node.item ? shortName(node.item.name) : String(node.record.sha256).slice(0, 12))} <span class="mono">${esc(node.record.via || "")}</span></a>`).join("")}</dd>` : ""}
       <dt>Warnings</dt><dd>${list(item.warnings)}</dd>
@@ -1152,7 +1157,7 @@ $("picker").onchange = (event) => { stage([...event.target.files]); event.target
 drop.addEventListener("drop", (event) => stage([...event.dataTransfer.files]));
 document.addEventListener("click", (event) => {
   const row = event.target.closest("tr.click");
-  if (row && row.dataset.sha) { state.selected = row.dataset.sha; if (!state.cases.some((c) => c.sha256 === state.selected)) say("that case has no verdict yet"); renderCases(); }
+  if (row && row.dataset.sha) { if (state.selected !== row.dataset.sha) detail.tab = "Summary"; state.selected = row.dataset.sha; if (!state.cases.some((c) => c.sha256 === state.selected)) say("that case has no verdict yet"); renderCases(); }
 });
 renderStaged();
 refresh();
