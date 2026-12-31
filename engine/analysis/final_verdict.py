@@ -81,8 +81,21 @@ def _open_points(verdict: Dict[str, Any], facts: Dict[str, Any]) -> List[str]:
     return points
 
 
-def _unpack_step(reason: str) -> str:
+#: protectors whose code is virtualized: no static key or recipe recovers it
+VIRTUALIZERS = ("Themida", "WinLicense", "VMProtect", "Enigma", "Code Virtualizer", "Obsidium")
+
+
+def virtualizer(facts: Dict[str, Any]) -> str:
+    packers = (facts.get("packing") or {}).get("packers") or [] if isinstance(facts.get("packing"), dict) else []
+    return next((str(name) for name in packers if str(name) in VIRTUALIZERS), "")
+
+
+def _unpack_step(reason: str, protector: str = "") -> str:
     low = reason.lower()
+    if protector:
+        return ("{0} virtualizes the code, so no static recipe or key recovers it: judge the file by its signer and by what "
+                "drops or loads it (the parent case), or dump it after the protector finishes with mal_unpack on an isolated "
+                "VM ([DYNAMIC], needs the analyst's consent)".format(protector))
     if ".net" in low or "il " in low:
         return "recover the protected IL (static string / resource keys first); a memory dump is [DYNAMIC] and needs the analyst's consent"
     if "commercial protector" in low:
@@ -132,7 +145,7 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
             warnings.insert(0, "part of the code is hidden: " + hidden)
         step = "decide by policy: allow only where the tool is wanted"
     elif hidden:
-        final, reason, step = INCONCLUSIVE, "the code that matters is not readable: " + hidden, _unpack_step(hidden)
+        final, reason, step = INCONCLUSIVE, "the code that matters is not readable: " + hidden, _unpack_step(hidden, virtualizer(facts))
         warnings.insert(0, "not clean: nothing malicious was seen because the code was not seen")
     elif label in ("LEGITIMATE", "SUSPICIOUS-INCONCLUSIVE") and _launcher(evidence):
         final = INCONCLUSIVE

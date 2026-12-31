@@ -106,7 +106,14 @@ def status(config: dict, case: Path) -> dict:
     options = []
     if static_unpack.is_upx(data):
         options.append("static: python -I unpack_tool.py upx {0}".format(case.name[:12]))
-    options.append("static: a decode recipe for the stub (skill unpack; python -I recipe_tool.py ops)")
+    from engine.analysis.final_verdict import virtualizer
+
+    protector = virtualizer(facts)
+    if protector:   # virtualized code: a recipe for the outer stub does not reach the program
+        options.append("static: none - {0} virtualizes the code (no recipe or key recovers it); judge it by its signer and "
+                       "by what drops or loads it".format(protector))
+    else:
+        options.append("static: a decode recipe for the stub (skill unpack; python -I recipe_tool.py ops)")
     options.append("[DYNAMIC] python -I unpack_tool.py dynamic {0} --confirm <full sha256> --snapshot-taken  (isolated VM)".format(
         case.name[:12]))
     return {
