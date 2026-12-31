@@ -659,7 +659,7 @@ function renderActions(item, pane) {
   const history = mine.map((job) => `<div class="links" style="margin:6px 0 2px"><span class="kind">${KIND[job.kind]}</span><span class="badge ${esc(job.state === "done" ? "CLEAN" : job.state === "error" ? "ERROR" : job.state)}">${esc(job.state)}</span></div>${job.output ? `<pre class="out" style="max-height:30vh">${highlight(job.output, HL_OUTPUT)}</pre>` : ""}`).join("");
   pane.innerHTML = `<div class="actions">
     <div class="act"><h4><span class="tag ${gates.ai.enabled ? "on" : "lock"}">L4</span>AI investigation</h4>
-      <p>Runs the AI on this case's facts (text only, no tools) when a trigger holds; its evidence can only raise the verdict.</p>
+      <p>Sends the facts the engine extracted (strings, decompiled code, indicators) to the AI when a trigger holds. The AI only answers in text: it cannot open the sample, run programs or go online, and its evidence can only raise the verdict.</p>
       ${gates.ai.enabled ? "" : '<div class="miss">AI is off: pressing the button asks to turn it on (it sends sample-derived text to the provider) &middot; <a href="#" id="a_settings">Settings</a></div>'}
       <select id="a_provider">${providerOptions("")}</select>
       <button type="button" data-act="ai">Investigate with AI</button></div>
@@ -733,10 +733,19 @@ async function setAi(values) {
 async function ensureAi() {
   if (state.gates && state.gates.ai.enabled) return true;
   const yes = await ask({ title: "Turn on AI investigation?", ok: "Turn on", cancel: "Not now",
-    text: "The AI reads this case's facts (strings, decompiled code, indicators) as text, with no tools, and its evidence can only raise the local verdict. It sends sample-derived text to the provider you choose in Settings." });
+    text: "The AI gets the facts the engine extracted from this case (strings, decompiled code, indicators) and answers in text only: it cannot open the sample, run programs or go online, and its evidence can only raise the local verdict. That text goes to the provider chosen in Settings." });
   if (!yes) return false;
-  try { await setAi({ enabled: true }); say("AI investigation is on (config\\pipeline.json)"); return true; }
-  catch (error) { say(error.message, true); return false; }
+  try { await setAi({ enabled: true }); }
+  catch (error) {
+    await ask({ title: "AI could not be turned on", ok: "OK", cancel: "Close", danger: true,
+      text: state.oldServer ? OLD_SERVER : "Saving config\\pipeline.json failed: " + error.message });
+    return false;
+  }
+  if (!(state.gates && state.gates.ai.enabled)) {
+    await ask({ title: "AI is still off", ok: "OK", cancel: "Close", text: "The setting was saved but the server still reads ai.enabled as off. " + OLD_SERVER });
+    return false;
+  }
+  say("AI investigation is on (config\\pipeline.json)"); return true;
 }
 function providerRow(row, current) {
   const chip = row.busy ? `<span class="chip wait">${esc(row.busy === "login" ? "signing in" : row.busy)}&hellip;</span>`
@@ -837,9 +846,23 @@ async function loadGates() {
   $("dyntag").className = "tag " + (gates.dynamic.ready ? "on" : "lock");
 }
 
+const PAGE_API = 3;
+const OLD_SERVER = "The MALNEX UI server was started before this version: close the MALNEX-UI window (or Ctrl+C in it) and run MALNEX-UI.bat again, then reload this page.";
+function serverCheck(data) {
+  const old = data.api !== PAGE_API || data.stale === true;
+  state.oldServer = old;
+  let bar = $("oldserver");
+  if (old && !bar) {
+    bar = document.createElement("div"); bar.id = "oldserver"; bar.className = "msg err";
+    bar.style.cssText = "margin:8px 18px;padding:8px 12px;border:1px solid var(--rose2);border-radius:8px";
+    bar.textContent = "Restart needed \u00b7 " + OLD_SERVER;
+    document.body.insertBefore(bar, document.body.firstElementChild.nextSibling);
+  } else if (!old && bar) bar.remove();
+}
 async function refresh() {
   try {
     const data = await api("/api/state");
+    serverCheck(data);
     state.jobs = data.jobs; state.cases = data.cases;
     if (state.workers !== data.workers || state.suggested !== data.suggested_workers || !$("workers").value) {
       state.workers = data.workers; state.suggested = data.suggested_workers;

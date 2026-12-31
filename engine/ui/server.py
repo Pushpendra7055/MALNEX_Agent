@@ -27,6 +27,16 @@ from engine.analysis import final_verdict
 
 HERE = Path(__file__).resolve().parent
 CASES = ROOT / "cases"
+# The page is read from disk on every load, the server's code only at start: after an update the new page could talk to
+# an old server. API_LEVEL tells the page which server it has; _CODE notices engine code changed after the start.
+API_LEVEL = 3
+
+
+def _code_stamp() -> float:
+    return max((path.stat().st_mtime for path in (ROOT / "engine").rglob("*.py")), default=0.0)
+
+
+_CODE = _code_stamp()
 INBOX = ROOT / "inbox"
 REPORTS = ROOT / "reports"
 MAX_UPLOAD = 1024 * 1024 * 1024          # 1 GiB per file
@@ -660,7 +670,7 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int],
             elif path == "/logo.svg":
                 self._send(200, (HERE / "logo.svg").read_bytes(), "image/svg+xml", {"Cache-Control": "max-age=86400"})
             elif path == "/api/state":
-                self._json({"version": __version__, "workers": jobs.workers, "suggested_workers": jobs.suggested,
+                self._json({"version": __version__, "api": API_LEVEL, "stale": _code_stamp() > _CODE, "workers": jobs.workers, "suggested_workers": jobs.suggested,
                             "max_workers": max(1, os.cpu_count() or 1), "jobs": jobs.snapshot(),
                             "cases": library.recent(int((query.get("limit") or ["200"])[0]))})
             elif path == "/api/gates":
