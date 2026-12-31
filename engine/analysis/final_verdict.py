@@ -180,8 +180,12 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
     pending = _pending_unpack(verdict) if image is None else ""
     if pending:
         # a known packer that was not unpacked: what was analysed is its stub, not the program
-        step = ("unpack it: case \u203a Actions \u203a Unpack by emulation (confirm this sample), or turn on Settings \u203a "
-                "Unpack known packers by emulation; the unpacked program then decides the verdict")
+        dynamic = (verdict.get("static_unpack") or {}).get("method") == "dynamic"
+        step = ("unpack it: case Summary \u203a Run mal_unpack and analyse (isolated VM with a snapshot; confirm this sample; "
+                "it stops as soon as the unpacked code appears; CLI: unpack_tool.py dynamic); every dumped stage is then "
+                "triaged and decides the verdict" if dynamic else
+                "unpack it: case Summary \u203a Unpack by emulation and analyse (confirm this sample; CLI: unpack_tool.py "
+                "emuunpack), or turn on Settings \u203a Unpack known packers by emulation; the unpacked program then decides the verdict")
         if final in (MALWARE, PUP):
             warnings.insert(0, "packed with {0} and not unpacked: the program itself was not analysed yet".format(pending))
         else:
@@ -220,7 +224,7 @@ def _pending_unpack(verdict: Dict[str, Any]) -> str:
     packer = str(unpack.get("packer") or "")
     if not packer or packer in VIRTUALIZERS or str(unpack.get("status") or "").startswith("unpacked"):
         return ""
-    if packer == "UPX" and unpack.get("method") != "emulated":
+    if packer == "UPX" and unpack.get("method") not in ("emulated", "dynamic"):
         return ""   # upx -d failed and no emulated fallback was tried: the UPX note already says so
     return packer
 

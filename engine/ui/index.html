@@ -144,12 +144,15 @@
   .stat .k { font: 700 10.5px var(--mono); letter-spacing: 1.3px; color: var(--c); text-transform: uppercase; }
   .stat .v { font: 700 26px/1.15 var(--mono); color: var(--text); margin-top: 2px; }
   .stat.all { --c: var(--cyan); } .stat.MALWARE { --c: var(--malware); } .stat.PUP { --c: var(--pup); }
-  .stat.INCONCLUSIVE { --c: var(--inconclusive); } .stat.CLEAN { --c: var(--clean); }
+  .stat.INCONCLUSIVE { --c: var(--inconclusive); } .stat.PACKED { --c: var(--violet); } .stat.CLEAN { --c: var(--clean); }
 
   /* ---------- tables ---------- */
   .tablewrap { max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   thead th { position: sticky; top: 0; z-index: 1; background: var(--panel-solid); }
+  table.jobs { table-layout: fixed; }
+  table.jobs td { white-space: nowrap; }
+  table.jobs td.name { white-space: normal; overflow-wrap: anywhere; }
   th { text-align: left; color: var(--faint); font: 700 10.5px var(--mono); text-transform: uppercase; letter-spacing: 1px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
   td { padding: 8px 10px; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); vertical-align: top; transition: background .15s; }
   tbody tr:last-child td { border-bottom: 0; }
@@ -165,8 +168,9 @@
            border: 1px solid transparent; white-space: nowrap; }
   .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 6px currentColor; }
   .MALWARE { --b: var(--malware); } .PUP { --b: var(--pup); } .CLEAN { --b: var(--clean); } .INCONCLUSIVE { --b: var(--inconclusive); }
+  .PACKED { --b: var(--violet); }
   .ERROR { --b: var(--error); } .queued { --b: var(--faint); } .running { --b: var(--cyan); }
-  .badge.MALWARE, .badge.PUP, .badge.CLEAN, .badge.INCONCLUSIVE, .badge.ERROR, .badge.queued, .badge.running {
+  .badge.MALWARE, .badge.PUP, .badge.CLEAN, .badge.INCONCLUSIVE, .badge.PACKED, .badge.ERROR, .badge.queued, .badge.running {
     color: var(--b); background: color-mix(in srgb, var(--b) 13%, transparent); border-color: color-mix(in srgb, var(--b) 38%, transparent); }
   .badge.running::before { animation: pulse .8s infinite alternate; }
   .conf { display: inline-flex; align-items: center; gap: 7px; font: 12px var(--mono); }
@@ -174,8 +178,15 @@
   .conf i b { position: absolute; inset: 0 auto 0 0; background: var(--grad); border-radius: 3px; }
   .bar { height: 3px; border-radius: 2px; margin-top: 5px; background: var(--line); overflow: hidden; position: relative; }
   .bar::after { content: ""; position: absolute; inset: 0; width: 35%; background: var(--grad); border-radius: 2px; animation: indet 1.3s ease-in-out infinite; }
-  .live { border: 1px solid color-mix(in srgb, var(--cyan) 45%, var(--line)); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px;
-    background: color-mix(in srgb, var(--cyan) 6%, transparent); animation: rise .25s ease; }
+  .live { margin: 0 0 12px; }
+  .packcard { border: 1px solid color-mix(in srgb, var(--violet) 45%, transparent); background: color-mix(in srgb, var(--violet) 8%, transparent);
+              border-radius: 11px; padding: 12px 14px; margin: 0 0 14px; display: flex; flex-direction: column; gap: 8px; }
+  .packcard h4 { margin: 0; display: flex; gap: 8px; align-items: center; }
+  .packcard .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .chain td.name { padding-left: calc(10px + var(--d, 0) * 22px); }
+  .chain td.name::before { content: "\21B3  "; color: var(--faint); }
+  .chain tr.root td.name::before { content: ""; }
+  .uplink { font: 12px var(--mono); color: var(--cyan); cursor: pointer; margin-left: 8px; }
   .live .lhead { display: flex; gap: 10px; align-items: center; font-weight: 700; }
   .live .lstep { margin-top: 6px; font-size: 12.5px; color: var(--text); }
   .live .bar.det::after { animation: none; width: var(--p, 0%); transition: width .6s ease; }
@@ -367,7 +378,7 @@
       <div class="head"><h2>Queue</h2><span class="slots" id="slots" title="worker slots"></span><span class="grow"></span>
         <button class="ghost" id="cancelall" type="button" title="cancel every waiting and running job">Cancel all</button>
         <button class="ghost" id="clear" type="button">Clear finished</button></div>
-      <div class="tablewrap" style="max-height:38vh"><table class="jobs"><colgroup><col><col style="width:96px"><col style="width:62px"><col style="width:78px"></colgroup><thead><tr><th>Sample</th><th>State</th><th>Time</th><th class="pin"></th></tr></thead><tbody id="jobs"></tbody></table></div>
+      <div class="tablewrap" style="max-height:38vh"><table class="jobs"><colgroup><col><col style="width:136px"><col style="width:64px"><col style="width:84px"></colgroup><thead><tr><th>Sample</th><th>State</th><th>Time</th><th class="pin"></th></tr></thead><tbody id="jobs"></tbody></table></div>
     </section>
   </div>
   <section>
@@ -393,7 +404,9 @@ const state = { cases: [], jobs: [], selected: "", verdict: "", seen: new Set(),
 const KIND = { triage: "", yara: "YARA", ai: "AI", upx: "UPX", emulate: "EMULATED", emuunpack: "UNPACK", dynamic: "DYNAMIC", retriage: "RE-TRIAGE" };
 const $ = (id) => document.getElementById(id);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const VERDICTS = ["MALWARE", "PUP", "INCONCLUSIVE", "CLEAN"];
+const VERDICTS = ["MALWARE", "PUP", "PACKED", "INCONCLUSIVE", "CLEAN"];
+// what the list shows: PACKED while a packed sample waits for its unpack (only its stub was seen), else the final verdict
+function vkey(item) { return item.pending_unpack ? "PACKED" : item.final; }
 const ENGINE_CLASS = { "SUSPICIOUS-INCONCLUSIVE": "INCONCLUSIVE", "LEGITIMATE": "CLEAN", "PUP/PUA": "PUP", "MALWARE": "MALWARE" };
 
 async function api(path, body, raw) {
@@ -491,7 +504,7 @@ function renderJobs() {
 
 function renderStats(list) {
   const counts = { all: list.length };
-  VERDICTS.forEach((key) => { counts[key] = list.filter((item) => item.final === key).length; });
+  VERDICTS.forEach((key) => { counts[key] = list.filter((item) => vkey(item) === key).length; });
   const cards = ["all"].concat(VERDICTS);
   $("stats").innerHTML = cards.map((key) => `<button class="stat ${key}${(state.verdict || "all") === key ? " on" : ""}" data-v="${key}" type="button">
       <div class="k">${esc(key === "all" ? "TOTAL" : key)}</div><div class="v">${counts[key]}</div></button>`).join("");
@@ -500,14 +513,14 @@ function renderStats(list) {
 
 function renderCases() {
   const needle = $("filter").value.trim().toLowerCase();
-  const matched = state.cases.filter((item) => !needle || [item.name, item.sha256, item.md5, item.subtype, item.final, item.family, item.original_path]
+  const matched = state.cases.filter((item) => needle ? true : !item.parent).filter((item) => !needle || [item.name, item.sha256, item.md5, item.subtype, item.final, item.family, item.original_path]
     .some((field) => String(field || "").toLowerCase().includes(needle)));
   renderStats(matched);
-  const shown = matched.filter((item) => !state.verdict || item.final === state.verdict);
+  const shown = matched.filter((item) => !state.verdict || vkey(item) === state.verdict);
   $("cases").innerHTML = shown.map((item) => {
     const fresh = !state.first && !state.seen.has(item.sha256 + item.modified);
     return `<tr class="click${item.sha256 === state.selected ? " sel" : ""}${fresh ? " new" : ""}" data-sha="${esc(item.sha256)}">
-      <td class="name" title="${esc(item.original_path)}">${esc(item.name)}</td><td>${badge(item.final)}</td>
+      <td class="name" title="${esc(item.original_path)}">${esc(item.name)}${chainSize(item) ? ' <span class="mono" title="unpacked / dropped files: Children tab">+' + chainSize(item) + "</span>" : ""}</td><td>${badge(vkey(item))}</td>
       <td>${esc(item.subtype || "")}${item.family ? " &middot; <b>" + esc(item.family) + "</b>" : ""}</td>
       <td>${conf(item.confidence)}</td><td>${item.needs_review ? '<span class="mono" style="color:var(--pup)">review</span>' : ""}</td>
       <td class="mono">${esc(item.sha256.slice(0, 16))}&hellip;</td>
@@ -518,6 +531,23 @@ function renderCases() {
   state.first = false;
   renderDetail();
 }
+
+function openCase(sha, tab) { if (!sha) return; state.selected = sha; detail.tab = tab || "Summary"; detail.sha = ""; $("detail").innerHTML = ""; renderCases(); }
+function byShaOf(sha) { return state.cases.find((value) => value.sha256 === sha); }
+// the unpack / drop chain below a case: [{item or record, depth}], each case once
+function chainOf(item) {
+  const out = [], seen = new Set([item.sha256]);
+  const walk = (node, depth) => (node.children || []).forEach((child) => {
+    if (!child.sha256 || seen.has(child.sha256) || depth > 6) return;
+    seen.add(child.sha256);
+    const full = byShaOf(child.sha256);
+    out.push({ record: child, item: full, depth });
+    if (full) walk(full, depth + 1);
+  });
+  walk(item, 1);
+  return out;
+}
+function chainSize(item) { return (item.children || []).length ? chainOf(item).length : 0; }
 
 // Result tabs and highlighters follow the IDA AI Malware Analyst plugin (TAB_COLORS, OutputHighlighter, YaraHighlighter).
 const TABS = [["Summary", "#2D7FF9"], ["Triage", "#12A594"], ["Report", "#8E6CEF"], ["YARA", "#F76B15"], ["Indicators", "#F5A524"], ["Children", "#E5484D"], ["AI", "#D946EF"], ["Actions", "#0EA5E9"]];
@@ -580,8 +610,9 @@ async function renderDetail() {
     if (detail.sha !== item.sha256) return;
   }
   const tabs = TABS.map(([name, color]) => `<button class="tab${name === detail.tab ? " on" : ""}" data-tab="${name}" style="--c:${color}" type="button">${name}</button>`).join("");
-  $("detail").innerHTML = `<div class="dhead">${badge(item.final)}<h3 title="${esc(item.original_path)}">${esc(item.name)}</h3><span class="grow" style="flex:1"></span><button class="x" id="delcase" type="button">Delete case</button></div><div class="tabs">${tabs}</div><div class="pane" id="pane"></div>`;
+  $("detail").innerHTML = `<div class="dhead">${badge(vkey(item))}<h3 title="${esc(item.original_path)}">${esc(item.name)}</h3>${item.parent && byShaOf(item.parent) ? `<span class="uplink" id="uplink" title="the file this one was recovered from">&uarr; ${esc(shortName(byShaOf(item.parent).name))}</span>` : ""}<span class="grow" style="flex:1"></span><button class="x" id="delcase" type="button">Delete case</button></div><div class="tabs">${tabs}</div><div class="pane" id="pane"></div>`;
   $("delcase").onclick = () => removeCases([item.sha256]);
+  if ($("uplink")) $("uplink").onclick = () => openCase(item.parent, "Children");
   $("detail").querySelectorAll(".tab").forEach((button) => { button.onclick = () => { detail.tab = button.dataset.tab; $("detail").innerHTML = ""; renderDetail(); }; });
   renderPane(item);
 }
@@ -594,11 +625,13 @@ function renderPane(item) {
   let text = "";
   if (detail.tab === "Summary") {
     const files = (item.files || []).map((name) => `<a href="/case/${esc(item.sha256)}/${esc(name)}" target="_blank" rel="noopener">${esc(name)}</a>`).join("");
-    pane.innerHTML = `<dl>
-      <dt>Verdict</dt><dd>${badge(item.final)} ${esc(item.subtype || "")} ${item.family ? "&middot; <b>" + esc(item.family) + "</b>" : ""}</dd>
+    const chain = chainOf(item);
+    pane.innerHTML = packCard(item) + `<dl>
+      <dt>Verdict</dt><dd>${badge(vkey(item))} ${esc(item.subtype || "")} ${item.family ? "&middot; <b>" + esc(item.family) + "</b>" : ""}</dd>
       <dt>Confidence</dt><dd>${conf(item.confidence)} ${item.score != null ? '<span class="mono">&middot; score ' + esc(item.score) + "/100</span>" : ""}</dd>
       <dt>Reason</dt><dd>${highlight(item.reason || "-", HL_OUTPUT)}</dd>
       <dt>Next step</dt><dd>${esc(item.next_step || "-")}</dd>
+      ${chain.length ? `<dt>Chain</dt><dd>${chain.map((node) => `<a href="#" class="chainlink" data-open="${esc(node.record.sha256)}" style="margin-left:${(node.depth - 1) * 16}px;display:block">&#8627; ${badge(node.item ? vkey(node.item) : ENGINE_CLASS[node.record.classification] || "ERROR")} ${esc(node.item ? shortName(node.item.name) : String(node.record.sha256).slice(0, 12))} <span class="mono">${esc(node.record.via || "")}</span></a>`).join("")}</dd>` : ""}
       <dt>Warnings</dt><dd>${list(item.warnings)}</dd>
       <dt>Review</dt><dd>${item.needs_review ? '<span style="color:var(--pup);font-weight:700">needs review</span>' : "no"}</dd>
       <dt>Source</dt><dd class="mono">${esc(item.original_path || "-")}</dd>
@@ -610,6 +643,11 @@ function renderPane(item) {
       try { await api("/api/report", { sha256: item.sha256 }); detail.modified = -1; await refresh(); } catch (error) { say(error.message, true); }
     };
     $("openfolder").onclick = (event) => { event.preventDefault(); api("/api/open", { sha256: item.sha256 }).catch((error) => say(error.message, true)); };
+    pane.querySelectorAll(".chainlink").forEach((link) => { link.onclick = (event) => { event.preventDefault(); openCase(link.dataset.open); }; });
+    if (item.pending_unpack) {
+      if (!state.gates) { loadGates().then(() => renderDetailAgain()); }
+      else { pane.insertAdjacentHTML("afterbegin", `<div id="livebox"></div>`); renderLive(item); bindActions(item, pane); }
+    }
     return;
   }
   if (detail.tab === "Actions") { renderActions(item, pane); return; }
@@ -661,10 +699,13 @@ function renderPane(item) {
         <div class="hint">AI findings are checked against the case: tags show [CONFIRMED] (cited evidence exists), [INFERRED] or [HYPOTHESIS]</div>`;
     }
   } else if (detail.tab === "Children") {
-    const kids = item.children || [];
-    pane.innerHTML = kids.length ? `<div class="tablewrap"><table><thead><tr><th>Engine class</th><th>Type</th><th>Found via</th><th>SHA-256</th></tr></thead><tbody>${
-      kids.map((child) => `<tr class="click" data-sha="${esc(child.sha256)}"><td>${badge(ENGINE_CLASS[child.classification] || child.classification || "ERROR")}</td><td>${esc(child.subtype || "")}</td><td>${esc(child.via || "")}</td><td class="mono">${esc(String(child.sha256 || "").slice(0, 16))}&hellip;</td></tr>`).join("")}</tbody></table></div><div class="hint">click a child to open its own case</div>`
-      : `<div class="empty">no embedded or decrypted files were triaged as child cases</div>`;
+    const chain = chainOf(item);
+    const row = (node) => `<tr class="click" data-open="${esc(node.record.sha256)}" style="--d:${node.depth - 1}"><td class="name">${esc(node.item ? shortName(node.item.name) : String(node.record.sha256 || "").slice(0, 12))}</td><td>${badge(node.item ? vkey(node.item) : ENGINE_CLASS[node.record.classification] || node.record.classification || "ERROR")}</td><td>${esc((node.item || node.record).subtype || "")}</td><td>${esc(node.record.via || "")}</td><td class="mono">${esc(String(node.record.sha256 || "").slice(0, 16))}&hellip;</td></tr>`;
+    pane.innerHTML = chain.length ? `<div class="tablewrap"><table class="chain"><thead><tr><th>File</th><th>Verdict</th><th>Type</th><th>Recovered via</th><th>SHA-256</th></tr></thead><tbody>
+      <tr class="root"><td class="name"><b>${esc(shortName(item.name))}</b></td><td>${badge(vkey(item))}</td><td>${esc(item.subtype || "")}</td><td>this case</td><td class="mono">${esc(item.sha256.slice(0, 16))}&hellip;</td></tr>${chain.map(row).join("")}</tbody></table></div>
+      <div class="hint">the unpacked and dropped files of this sample, in the order they were recovered; their verdicts are already part of this case's verdict &middot; click one to open its own analysis</div>`
+      : `<div class="empty">no unpacked, decrypted or dropped files were recovered from this sample</div>`;
+    pane.querySelectorAll("tr[data-open]").forEach((tr) => { tr.onclick = (event) => { event.stopPropagation(); openCase(tr.dataset.open); }; });
   }
   if ($("rebuild")) $("rebuild").onclick = async (event) => {
     event.preventDefault(); event.target.textContent = "working\u2026";
@@ -686,6 +727,22 @@ function providerOptions(selected) {
 function missing(list) { return list && list.length ? `<div class="miss">not on this host: ${list.map(esc).join("; ")}</div>` : ""; }
 function risk(list) { return list && list.length ? `<div class="miss" style="color:var(--rose2);font-weight:700">NETWORK UP &middot; allowed at your own risk in config\\pipeline.json (allow_network): the sample is not isolated</div>` : ""; }
 
+// a packed sample that waits for its unpack: say so first, with the one button that unpacks it and triages every stage
+function packCard(item) {
+  if (!item.pending_unpack) return "";
+  const gates = state.gates || { emulation: {}, dynamic: {} };
+  const dynamic = item.unpack_method === "dynamic";
+  const gate = dynamic ? gates.dynamic : gates.emulation;
+  const how = dynamic
+    ? "No static or emulated unpacker knows this packer. <b>mal_unpack runs the sample</b> on this VM, dumps the unpacked code as soon as it appears and stops; every dumped stage is then triaged and its verdict becomes this sample's."
+    : "Speakeasy emulates only the packer stub, stops at the original entry point (the program itself never runs), rebuilds the unpacked program and triages it and every file it carries; their verdict becomes this sample's.";
+  return `<div class="packcard"><h4>${badge("PACKED")} Packed with ${esc(item.packer || "an unknown packer")}: not analysed yet</h4>
+    <div>Only the packer stub is visible, so there is no verdict yet (the stub was not decompiled). ${how}</div>
+    ${gate ? missing(gate.missing) + risk(gate.risk) : ""}
+    <div class="row">${dynamic ? '<label><input type="checkbox" id="a_snap"> a revertible VM snapshot was taken</label>' : ""}
+      <button type="button" data-act="${dynamic ? "dynamic" : "emuunpack"}"${gate && gate.ready ? "" : " disabled"}>${dynamic ? "Run mal_unpack and analyse" : "Unpack by emulation and analyse"}</button></div></div>`;
+}
+
 function renderActions(item, pane) {
   const gates = state.gates;
   if (!gates) { pane.innerHTML = `<div class="empty">checking what this host allows&hellip;</div>`; loadGates().then(() => renderDetailAgain()); return; }
@@ -700,7 +757,7 @@ function renderActions(item, pane) {
     <div class="act"><h4><span class="tag on">STATIC</span>Re-triage</h4>
       <p>Triage again with today's rules and recipes. Static unpacking (UPX, layer peel, carving, decode recipes, de4dot) runs in every triage by itself; what it recovers becomes a child case.</p>
       <button type="button" data-act="retriage">Re-triage</button></div>
-    ${item.packer && !/^unpacked/.test(item.unpack_status || "") ? `<div class="act danger"><h4><span class="tag lock">EMULATED</span>Emulated unpack &middot; ${esc(item.packer)}</h4>
+    ${item.packer && item.unpack_method === "emulated" && !/^unpacked/.test(item.unpack_status || "") ? `<div class="act danger"><h4><span class="tag lock">EMULATED</span>Emulated unpack &middot; ${esc(item.packer)}</h4>
       <p>Packed with <b>${esc(item.packer)}</b> and not unpacked yet${/auto_unpack is off/.test(item.unpack_status || "") ? " (no consent for this sample)" : (item.unpack_status ? ": " + esc(item.unpack_status) : "")}. Emulates only the packer stub up to the original entry point and stops there (the program itself never runs), rebuilds the unpacked program and analyses it statically; the packed file then takes its verdict.</p>${missing(gates.emulation.missing)}${risk(gates.emulation.risk)}
       <button type="button" data-act="emuunpack"${gates.emulation.ready ? "" : " disabled"}>Unpack by emulation</button></div>` : ""}
     <div class="act danger"><h4><span class="tag lock">EMULATED</span>Speakeasy emulation</h4>
@@ -715,6 +772,11 @@ function renderActions(item, pane) {
   pane.insertAdjacentHTML("afterbegin", `<div id="livebox"></div>`);
   renderLive(item);
   if ($("a_settings")) $("a_settings").onclick = (event) => { event.preventDefault(); openSettings(); };
+  bindActions(item, pane);
+}
+// the action buttons of a pane: the analyst confirms emulation / mal_unpack for this one sample, then the job is queued
+function bindActions(item, pane) {
+  const gates = state.gates || { emulation: {}, dynamic: {} };
   pane.querySelectorAll("[data-act]").forEach((button) => {
     button.onclick = async () => {
       const kind = button.dataset.act;
@@ -734,7 +796,7 @@ function renderActions(item, pane) {
                 : "mal_unpack RUNS the sample on this VM. Keep the network off and revert the snapshot afterwards. Results are tagged [DYNAMIC].", items: [item.name, item.sha256] });
         if (!yes) return;
         body.confirm = item.sha256;
-        if (kind === "dynamic") { body.snapshot = true; body.export = $("a_export").value.trim(); }
+        if (kind === "dynamic") { body.snapshot = true; body.export = $("a_export") ? $("a_export").value.trim() : ""; }
       }
       button.disabled = true;
       try {
@@ -761,14 +823,13 @@ function renderLive(item) {
   });
   if (!live.length) { box.innerHTML = ""; return; }
   box.innerHTML = live.map((job) => {
-    const lines = job.live || [];
     const step = job.step || (job.state === "queued" ? "waiting for a free worker" : "starting\u2026");
     const turn = /turn (\d+)\/(\d+)/.exec(step);
     const done = turn ? (Number(turn[1]) - (/waiting/.test(step) ? 0.5 : 0)) / Number(turn[2]) : 0;
     const seconds = job.state === "running" && job.started ? `${Math.round(Date.now() / 1000 - job.started)} s` : "";
     const bar = job.state === "running" ? (turn ? `<div class="bar det" style="--p:${Math.max(5, Math.round(done * 100))}%"></div>` : `<div class="bar"></div>`) : "";
     return `<div class="live"><div class="lhead"><span class="kind">${esc(KIND[job.kind] || job.kind)}</span><span class="badge ${esc(job.state)}">${esc(job.state)}</span><span class="mono">#${esc(job.id)}</span><span style="flex:1"></span><span class="mono">${seconds}</span></div>
-      ${bar}<div class="lstep mono">${esc(step.replace(/^\[AI\] /, ""))}</div>${lines.length ? `<pre class="out">${highlight(lines.slice(-12).join("\n"), HL_OUTPUT)}</pre>` : ""}</div>`;
+      ${bar}<div class="lstep mono">${esc(step.replace(/^\[AI\] /, ""))}</div></div>`;
   }).join("");
 }
 // ---- settings: AI switch, provider, model, sign-in ---------------------------------------------------------

@@ -289,6 +289,18 @@ def _unpacked_image(case: Path, unpacked: Dict[str, Any]) -> Optional[Path]:
     return path if path is not None and path.is_file() else None
 
 
+def _dynamic_image(case: Path) -> Optional[Path]:
+    """The main-image dump of an earlier, confirmed mal_unpack run ([DYNAMIC]): the largest PE it dumped, or None."""
+    from engine.unpack import static_unpack
+
+    best = None
+    for item in static_unpack.load_index(case):
+        path = Path(case) / static_unpack.FOLDER / str(item.get("file") or "")
+        if item.get("method") == "dynamic" and path.is_file() and (best is None or path.stat().st_size > best.stat().st_size):
+            best = path
+    return best
+
+
 def _emulated_unpack(config: Dict[str, Any], case: Path, unpacked: Dict[str, Any], chain: Tuple[str, ...]) -> Dict[str, Any]:
     """The emulated unpack of a known packer ({} when none applies). Never raises."""
     from engine.unpack import emu_unpack
@@ -327,6 +339,89 @@ def _overlay_size(path: Path) -> int:
         return MAX_WRAPPER_OVERLAY + 1   # unsure: analyse it
 
 
+#: a section at least this entropic is compressed or encrypted; a custom crypter has most of its code that way and
+#: imports little more than the loader primitives
+CRYPTER_ENTROPY = 7.2
+CRYPTER_MAX_IMPORTS = 12
+
+
+def _import_count(path: Path) -> int:
+    import pefile
+
+    try:
+        pe = pefile.PE(str(path), fast_load=True)
+        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
+        return sum(len(item.imports) for item in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []))
+    except Exception:
+        return 1 << 20
+
+
+def _hold_for_unpack(config: Dict[str, Any], copy: Path, pe: Any, unpacked: Dict[str, Any], rules: Any) -> Dict[str, Any]:
+    """Why the packed file waits for an unpack instead of being analysed, or {} (analyse it)."""
+    if pe is None or getattr(pe, "signature_verified", False) or getattr(pe, "is_dotnet", False):
+        return {}
+    if any("pack" not in "{0} {1}".format(hit.rule, hit.family).lower() for hit in rules.hits):
+        return {}   # a family rule already matches the packed file: analyse it
+    status = str(unpacked.get("status") or "")
+    if unpacked.get("method") == "emulated" and status.startswith("skipped"):
+        return {"packer": unpacked.get("packer"), "method": "emulated", "status": status}
+    dynamic = config.get("dynamic") if isinstance(config.get("dynamic"), dict) else {}
+    if unpacked.get("method") == "emulated" and status.startswith("failed") and dynamic.get("enabled") is True:
+        # the emulated unpack was tried and did not reach the OEP: the next tool is mal_unpack
+        return {"packer": unpacked.get("packer"), "method": "dynamic",
+                "status": "the emulated unpack {0}; dump it with mal_unpack".format(status)}
+    executable = [item for item in pe.sections if item.executable and item.raw_size > 0]
+    raw = sum(item.raw_size for item in executable)
+    hot = sum(item.raw_size for item in executable if item.entropy >= CRYPTER_ENTROPY)
+    if raw and hot >= raw / 2 and not unpacked.get("packer") and dynamic.get("enabled") is True \
+            and _import_count(copy) <= CRYPTER_MAX_IMPORTS:
+        return {"packer": "unknown packer / crypter", "method": "dynamic",
+                "status": "not unpacked: no static or emulated unpacker knows it; dump it with mal_unpack"}
+    return {}
+
+
+def _packed_pending(config: Dict[str, Any], case: Path, copy: Path, original: str, hashes: Dict[str, Any], extras: Any,
+                    hold: Dict[str, Any], rules: Any, peeled: Any, pe: Any, timings: Dict[str, Any],
+                    cases_dir: Optional[Path], rescan: bool, chain: Tuple[str, ...]) -> Dict[str, Any]:
+    """A packed file that waits for its unpack: rule hits, the statically recovered payloads as child cases, and the
+    steps to unpack it. Its stub is not analysed: that would take minutes and say nothing about the program."""
+    from engine.unpack import children
+
+    started = time.monotonic()
+    records: List[Dict[str, Any]] = []
+    for path in children.plan(case, peeled.summary, depth=len(chain)) if children.depth_of(chain)[1] else []:
+        done = _child(path, path.name, cases_dir, rescan, chain + (case.name,))
+        records.append(dict(children.child_record(case, path, done), error=done.get("error", "")))
+    timings["children"] = round(time.monotonic() - started, 2)
+    packer = str(hold.get("packer") or "a packer")
+    verdict = {
+        "classification": "SUSPICIOUS-INCONCLUSIVE", "subtype": "Packed - not unpacked yet", "confidence": 50, "score": 0,
+        "headline": "Packed with {0}: unpack it first (the packer stub is not analysed)".format(packer),
+        "family_rules": [{"rule": hit.rule, "family": hit.family, "source": hit.source, "user": hit.user, "functions": []}
+                         for hit in rules.hits],
+        "final_payloads": peeled.summary.get("final_payloads", []),
+        "hidden_indicators": peeled.summary.get("hidden_indicators", []),
+        "decided_by": "local", "ai_raised": False, "static_unpack": dict(hold),
+        "yara": {"status": "skipped", "reason": "the packed file waits for its unpack: the rule belongs to the unpacked program"},
+        "notes": ["{0}: {1}; the stub was not analysed (Ghidra skipped)".format(packer, hold.get("status"))],
+    }
+    verdict = children.combine(verdict, records, pe=pe)
+    sections = [{"name": item.name, "entropy": round(item.entropy, 2), "executable": item.executable}
+                for item in getattr(pe, "sections", ())]
+    facts = {"engine": __version__, "original_path": original, "hashes": hashes, "route": "packed-pending",
+             "pe_extras": extras, "packing": {"packer": packer, "unpack": hold, "sections": sections},
+             "rule_scan": rules, "layers": peeled.summary, "timings": timings}
+    text = "{0}\n\n{1}".format(verdict["headline"], verdict["notes"][0])
+    for item in sections:
+        text += "\n  section {0}: entropy {1}{2}".format(item["name"], item["entropy"], ", executable" if item["executable"] else "")
+    for hit in rules.hits:
+        text += "\n  rule on the packed file: {0} ({1})".format(hit.rule, hit.source)
+    for item in records:
+        text += "\n  recovered statically: {0} {1} ({2})".format(str(item.get("sha256"))[:16], item.get("classification"), item.get("via"))
+    verdict = _finish(config, case, verdict, facts, text, chain)
+    return {"case": str(case), "route": "packed-pending", "verdict": verdict, "timings": timings}
+
+
 def _child_decides(early: List[Dict[str, Any]]) -> bool:
     return any(item.get("how") == "unpacked" and item.get("classification") and not item.get("error") for item in early)
 
@@ -345,7 +440,10 @@ def _packed_wrapper(config: Dict[str, Any], case: Path, copy: Path, original: st
         shown = {}
     emulated = unpacked.get("method") == "emulated"
     tag = str(unpacked.get("tag") or "[EMULATED]") if emulated else ""
-    how = "{0}{1}".format(unpacked.get("packer") or "packer", " stub emulated " + tag if emulated else " unpacked statically")
+    if unpacked.get("method") == "dynamic":
+        tag = str(unpacked.get("tag") or "[DYNAMIC]")
+    how = "{0}{1}".format(unpacked.get("packer") or "packer", " stub emulated " + tag if emulated else
+                          " dumped by mal_unpack " + tag if unpacked.get("method") == "dynamic" else " unpacked statically")
     keys = ("classification", "subtype", "confidence", "score", "band", "band_label", "family_hints", "evidence",
             "confidence_factors", "language", "hidden_indicators", "final_payloads", "fingerprint_matches")
     verdict = {key: shown[key] for key in keys if key in shown}
@@ -363,7 +461,7 @@ def _packed_wrapper(config: Dict[str, Any], case: Path, copy: Path, original: st
             "tag", "packer", "oep_rva", "oep_section", "entry_section", "imports", "instructions", "static")}
     facts = {"engine": __version__, "original_path": original, "hashes": hashes, "route": "packed-wrapper",
              "pe_extras": extras, "packing": {"packer": unpacked.get("packer"), "unpacked": how,
-                                              "image": (unpacked.get("unpacked") or {}).get("file", "")},
+                                              "image": (unpacked.get("unpacked") or {}).get("file", "") or unpacked.get("file", "")},
              "rule_scan": rules, "timings": timings}
     text = "{0}\n\n{1}\n  unpacked program: child case {2} ({3} {4})".format(
         verdict["headline"], verdict["notes"][0], child.get("sha256"), child.get("classification"), child.get("subtype", ""))
@@ -545,6 +643,12 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
         # ([EMULATED], behind the gate, with the analyst's standing consent emulation.auto_unpack)
         unpacked = timed("emulated_unpack", lambda: _emulated_unpack(config, case, unpacked, chain)) or unpacked
         image = _unpacked_image(case, unpacked)
+    if image is None and hashes["is_pe"]:
+        # a packer no unpacker here knows: the dump of a confirmed mal_unpack run is the unpacked program
+        image = _dynamic_image(case)
+        if image is not None:
+            unpacked = {"status": "unpacked by mal_unpack", "packer": str(unpacked.get("packer") or "unknown packer / crypter"),
+                        "method": "dynamic", "file": image.name, "tag": "[DYNAMIC]"}
     if image is not None and children.depth_of(chain + (case.name,))[1]:
         def unpacked_first() -> None:
             done = _child(image, image.name, cases_dir, rescan, chain + (case.name,))
@@ -575,6 +679,13 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
     if not hashes["is_pe"]:
         return _run_nonpe(config, copy, case, name or Path(original).name, original, hashes, rules, peeled, timings, cases_dir,
                           rescan, chain)
+
+    # packed and not unpacked (no consent for the emulated unpack yet, or a custom crypter that needs mal_unpack): the
+    # stub is not analysed (no Ghidra on it); rule hits and statically recovered payloads are still reported
+    hold = _hold_for_unpack(config, copy, pe, unpacked, rules)
+    if hold and not early:
+        return _packed_pending(config, case, copy, original, hashes, extras, hold, rules, peeled, pe, timings, cases_dir,
+                               rescan, chain)
 
     # .NET route: IL assessment, resources peeled with keys from the IL, embedded assemblies, ILSpy C#
     from engine.dotnet import overview as il_overview, route as dotnet_route

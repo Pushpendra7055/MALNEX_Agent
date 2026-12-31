@@ -56,6 +56,16 @@ def _read(path: Path) -> Dict[str, Any]:
         return {}
 
 
+_IN_CASE = re.compile(r"[\\/]cases[\\/]([0-9a-f]{64})[\\/]", re.I)
+
+
+def _parent_of(case: Path, original: str) -> str:
+    """The case this one was recovered from (an unpacked image, a layer, a dropped PE), or "" for a submitted sample."""
+    match = _IN_CASE.search(original)
+    sha = match.group(1).lower() if match else ""
+    return sha if sha and sha != case.name and (CASES / sha / "verdict.json").is_file() else ""
+
+
 def case_summary(case: Path) -> Optional[Dict[str, Any]]:
     """The finished verdict of one case folder (``None`` when it has none yet)."""
     verdict = _read(case / "verdict.json")
@@ -67,10 +77,14 @@ def case_summary(case: Path) -> Optional[Dict[str, Any]]:
     original = str(facts.get("original_path") or "")
     return {"sha256": case.name, "name": Path(original.replace("\\", "/")).name if original else case.name[:16],
             "original_path": original, "md5": hashes.get("md5", ""), "size": hashes.get("size"),
+            "parent": _parent_of(case, original),
+            # packed and waiting for its unpack (the stub was not analysed): the UI shows PACKED and the unpack button
+            "pending_unpack": facts.get("route") == "packed-pending",
             "kind": facts.get("kind") or facts.get("route") or "",
             # the packer the triage found and what became of its unpack (Actions: Emulated unpack)
             "packer": str((verdict.get("static_unpack") or {}).get("packer") or ""),
             "unpack_status": str((verdict.get("static_unpack") or {}).get("status") or ""),
+            "unpack_method": str((verdict.get("static_unpack") or {}).get("method") or ""),
             "children": [{"sha256": item.get("sha256"), "classification": item.get("classification"),
                           "subtype": item.get("subtype"), "via": item.get("via")} for item in verdict.get("children") or []],
             "files": [name for name in CASE_FILES if (case / name).is_file()],

@@ -382,6 +382,12 @@ def auto(config: Dict[str, Any], case: Path, packer: str, confirm: str = "") -> 
 
     case = Path(case)
     sample = case / "sample.bin"
+    # an image an earlier, confirmed run rebuilt is data: reusing it executes nothing, so it needs no new consent
+    earlier = [item for item in static_unpack.load_index(case) if item.get("method") == "emulated"]
+    if earlier and earlier[-1].get("emu") == EMU_VERSION and (case / static_unpack.FOLDER / str(earlier[-1].get("file"))).is_file():
+        return {"status": "unpacked (earlier run)", "packer": packer, "unpacked": dict(
+            earlier[-1], path=str(case / static_unpack.FOLDER / str(earlier[-1].get("file")))),
+            "tag": str(earlier[-1].get("tag") or TAG)}
     try:
         if sample.stat().st_size > MAX_BYTES:
             return {"status": "skipped: larger than {0} MiB".format(MAX_BYTES >> 20), "packer": packer}
@@ -391,10 +397,6 @@ def auto(config: Dict[str, Any], case: Path, packer: str, confirm: str = "") -> 
     if not ok:
         return {"status": "skipped: " + why, "packer": packer}
     tag = getattr(gate_result, "tag", TAG) if gate_result is not None else TAG
-    earlier = [item for item in static_unpack.load_index(case) if item.get("method") == "emulated"]
-    if earlier and earlier[-1].get("emu") == EMU_VERSION and (case / static_unpack.FOLDER / str(earlier[-1].get("file"))).is_file():
-        return {"status": "unpacked (earlier run)", "packer": packer, "unpacked": dict(
-            earlier[-1], path=str(case / static_unpack.FOLDER / str(earlier[-1].get("file")))), "tag": tag}
     if earlier:
         static_unpack.forget(case, "emulated")
     work = Path(tempfile.mkdtemp(prefix="malnex_emuunpack_"))
