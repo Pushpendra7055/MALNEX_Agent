@@ -22,7 +22,10 @@ def main() -> int:
     parser.add_argument("--fresh", action="store_true",
                         help="analyse again even when nothing changed (keeps the Ghidra export); without it an "
                              "unchanged case is shown from the last run")
+    parser.add_argument("--ai", action="store_true",
+                        help="after the local verdict, run the AI investigation when a trigger holds (needs ai.enabled)")
     args = parser.parse_args()
+    pipeline.AI_AFTER_TRIAGE = args.ai
     status = 0
     for sample in args.samples:
         path = Path(sample)

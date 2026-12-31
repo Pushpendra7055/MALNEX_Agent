@@ -21,6 +21,7 @@
   },
   "ai": {
     "enabled": false,
+    "auto_after_triage": false,
     "provider": "claude_code",
     "providers_note": "claude_code, codex or gemini_cli: the CLI's own browser sign-in (malnex ai login <provider>). Also chatgpt (browser) and gemini, openai, claude (API key).",
     "model": "",

@@ -687,11 +687,8 @@ function renderActions(item, pane) {
       ${gates.ai.enabled ? "" : '<div class="miss">AI is off: pressing the button asks to turn it on (it sends sample-derived text to the provider) &middot; <a href="#" id="a_settings">Settings</a></div>'}
       <select id="a_provider">${providerOptions("")}</select>
       <button type="button" data-act="ai">Investigate with AI</button></div>
-    <div class="act"><h4><span class="tag on">STATIC</span>UPX unpack</h4>
-      <p>upx -d on a copy of the sample, then a re-triage so the unpacked image becomes a child case. Nothing runs.</p>
-      <button type="button" data-act="upx">Unpack UPX</button></div>
     <div class="act"><h4><span class="tag on">STATIC</span>Re-triage</h4>
-      <p>Triage the case again: new decode recipes and unpacked images are picked up as child cases.</p>
+      <p>Triage again with today's rules and recipes. Static unpacking (UPX, layer peel, carving, decode recipes, de4dot) runs in every triage by itself; what it recovers becomes a child case.</p>
       <button type="button" data-act="retriage">Re-triage</button></div>
     <div class="act danger"><h4><span class="tag lock">EMULATED</span>Speakeasy emulation</h4>
       <p>Emulates the module (no real execution). Allowed only behind the isolation gate, for this one sample.</p>${missing(gates.emulation.missing)}${risk(gates.emulation.risk)}

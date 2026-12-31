@@ -262,6 +262,10 @@ def _child(path: Path, name: str, cases_dir: Optional[Path], rescan: bool, chain
         return {"verdict": {}, "case": str(case), "error": "{0}: {1}".format(type(exc).__name__, str(exc)[:200])}
 
 
+#: ai.enabled only allows the AI; a triage calls it only when asked (run_triage.py --ai, the UI's "AI investigation
+#: after triage", or ai.auto_after_triage = true in config)
+AI_AFTER_TRIAGE = False
+
 _AI_FIELDS = ("ai_findings", "model_rationale", "model_evidence")
 _RAISED_FIELDS = ("classification", "subtype", "confidence", "score", "band", "band_label", "family_hints", "headline",
                   "decided_by", "ai_raised")
@@ -306,7 +310,7 @@ def _finish(config: Dict[str, Any], case: Path, verdict: Dict[str, Any], facts: 
     earlier_ai = bool(verdict.get("ai_findings")) and (case / "ai.json").is_file()
     if earlier_ai:   # a re-triage keeps the earlier investigation: Investigate with AI runs a new one on purpose
         pass
-    elif config.get("ai", {}).get("enabled") is True and not chain:
+    elif config.get("ai", {}).get("enabled") is True and AI_AFTER_TRIAGE and not chain:
         from engine.ai import session
 
         try:
@@ -397,6 +401,8 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
     from ida_ai_malware_analyst_plugin.analysis.pe_static import parse_pe_file
 
     config = load_config()
+    global AI_AFTER_TRIAGE
+    AI_AFTER_TRIAGE = AI_AFTER_TRIAGE or (config.get("ai") or {}).get("auto_after_triage") is True
     case = prepare_case(Path(sample), cases_dir)
     copy = case / "sample.bin"
     original = _original(Path(sample), case)

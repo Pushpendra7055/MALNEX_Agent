@@ -96,7 +96,8 @@ MALNEX never sees or stores a token.
 rules ([`AGENTS.md`](AGENTS.md)) and the same skills (`.agents/skills`: triage, unpack, deobfuscate, yara-author).
 
 **Automatic.** Set `ai.provider` to `claude_code`, `codex` or `gemini_cli` and `ai.enabled` to true in `config\pipeline.json`.
-Then `malnex ai investigate <case>` calls the model headless, in an empty folder, with every tool, MCP server and extension
+`ai.enabled` only allows the AI: it runs when you ask, with `malnex ai investigate <case>`, `run_triage.py --ai`, the UI's
+*Investigate with AI* or *AI investigation after triage* (or on every triage with `ai.auto_after_triage: true`). It calls the model headless, in an empty folder, with every tool, MCP server and extension
 switched off: text inside a sample can't make the model do anything. `malnex ai providers` shows who is signed in.
 
 ## Quick start
@@ -176,7 +177,9 @@ they are copied to `inbox\` and queued. The samples are never run.
 - **Live progress:** a queued or running action shows on the case's Actions tab as a card with its state, elapsed time,
   a bar (the AI's *turn i/n*) and its latest output lines; its button reads *Investigating… N s* until it ends. Pressing it
   again does not queue a second run: it says the investigation is already queued or running.
-- **Actions tab of a case:** AI investigation, UPX unpack, re-triage, and, behind the isolation gate, Speakeasy emulation
+- **Static unpacking is part of every triage:** UPX, layer peeling with known keys, carving, the case's and the learned decode
+  recipes, and de4dot run on their own; what they recover becomes a child case (Children tab). There is no button for them.
+- **Actions tab of a case:** AI investigation, re-triage, and, behind the isolation gate, Speakeasy emulation
   `[EMULATED]` and mal_unpack `[DYNAMIC]`. Each gated run asks you to confirm the selected sample (its name and
   SHA-256 are shown; the gate checks the SHA-256 again), and mal_unpack also a ticked VM snapshot; the tab shows what this host is missing.
 
