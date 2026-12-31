@@ -219,6 +219,8 @@ def _action_command(job: Dict[str, Any]) -> List[str]:
         command += ["--confirm", job["confirm"]]           # typed by the analyst, checked again by the gate
     if job["kind"] == "dynamic" and job.get("snapshot"):
         command.append("--snapshot-taken")
+    if job["kind"] == "dynamic" and job.get("export"):
+        command += ["--export", job["export"]]
     return command
 
 
@@ -887,6 +889,12 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int],
                     self._json({"error": "confirm that a revertible VM snapshot was taken"}, 400)
                     return
                 values.update(confirm=confirm, snapshot=kind == "dynamic")
+                export = str(body.get("export") or "").strip()
+                if export and not re.fullmatch(r"#?\w[\w@?$.]{0,127}", export):
+                    self._json({"error": "export names are letters, digits and _ @ ? $ . (or #ordinal)"}, 400)
+                    return
+                if kind == "dynamic" and export:
+                    values["export"] = export
             busy = jobs.live_action(kind, sha)
             if busy is not None:     # one at a time per case and kind: a second click shows the running one
                 self._json({"queued": busy["id"], "already": busy["state"]})

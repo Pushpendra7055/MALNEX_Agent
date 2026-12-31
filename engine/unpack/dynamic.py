@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 import shutil
 import stat
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from engine.unpack import gate
 from ida_ai_malware_analyst_plugin.analysis import layers as peeler
@@ -23,19 +25,42 @@ MAX_DUMPS = 32
 MAX_DUMP_BYTES = 256 * 1024 * 1024
 
 
-def _machine(data: bytes) -> int:
+def _machine(data: bytes) -> Tuple[int, bool]:
+    """(machine, is a DLL)."""
     header = peeler.pe_header(data)
     if header is None:
         raise ValueError("not a PE file")
-    if header[1] & 0x2000:
-        raise ValueError("DLL: mal_unpack needs an EXE host process, not supported here")
-    return int.from_bytes(data[header[0] + 4:header[0] + 6], "little")
+    return int.from_bytes(data[header[0] + 4:header[0] + 6], "little"), bool(header[1] & 0x2000)
 
 
-def command(config: Dict[str, Any], sample: Path, target: Path, out_dir: Path) -> List[str]:
-    """Argument list (nothing is started). ``target``: the .exe copy inside the work folder."""
+def exports(sample: Path) -> List[str]:
+    """Named exports of a DLL (read from the file, nothing loaded)."""
+    import pefile
+
+    try:
+        pe = pefile.PE(str(sample), fast_load=True)
+        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"]])
+        table = getattr(pe, "DIRECTORY_ENTRY_EXPORT", None)
+        return [item.name.decode("ascii", "replace") for item in (table.symbols if table else []) if item.name]
+    except Exception:
+        return []
+
+
+def _rundll32(machine: int) -> Path:
+    """The rundll32 of the DLL's bitness: System32 is 64-bit on x64 Windows, SysWOW64 the 32-bit one."""
+    root = Path(os.environ.get("SystemRoot") or r"C:\Windows")
+    host = root / ("SysWOW64" if machine == 0x14C and (root / "SysWOW64").is_dir() else "System32") / "rundll32.exe"
+    if not host.is_file():
+        raise ValueError("rundll32.exe not found at {0}".format(host))
+    return host
+
+
+def command(config: Dict[str, Any], sample: Path, target: Path, out_dir: Path, export: str = "") -> List[str]:
+    """Argument list (nothing is started). ``target``: the copy inside the work folder (.exe, or .dll for a DLL, which
+    runs in rundll32 with ``export``: the analyst's choice, else its first named export, else ordinal #1; DllMain runs
+    on load either way)."""
     settings = config.get("dynamic", {})
-    machine = _machine(Path(sample).read_bytes())
+    machine, dll = _machine(Path(sample).read_bytes())
     key = {0x14C: "mal_unpack32", 0x8664: "mal_unpack64"}.get(machine)
     if key is None:
         raise ValueError("unsupported machine 0x{0:X}".format(machine))
@@ -43,7 +68,13 @@ def command(config: Dict[str, Any], sample: Path, target: Path, out_dir: Path) -
     if tool.name.lower() != "mal_unpack.exe":
         raise ValueError("dynamic.{0} must point at mal_unpack.exe".format(key))
     timeout = max(1000, min(int(settings.get("timeout_ms", 20000)), MAX_TIMEOUT_MS))
-    return [str(tool), "/exe", str(target), "/timeout", str(timeout), "/dir", str(out_dir)]
+    if not dll:
+        return [str(tool), "/exe", str(target), "/timeout", str(timeout), "/dir", str(out_dir)]
+    export = (export or "").strip() or next(iter(exports(sample)), "") or "#1"
+    if not re.fullmatch(r"#?\w[\w@?$.]{0,127}", export):
+        raise ValueError("export names are letters, digits and _ @ ? $ . (or #ordinal)")
+    return [str(tool), "/exe", str(_rundll32(machine)), "/cmd", '"{0}",{1}'.format(target, export), "/img", str(target),
+            "/timeout", str(timeout), "/dir", str(out_dir)]
 
 
 def collect(out_dir: Path) -> Dict[str, Any]:
@@ -77,15 +108,17 @@ def collect(out_dir: Path) -> Dict[str, Any]:
     return {"tag": TAG, "dumps": dumps, "reports": reports, "notes": notes}
 
 
-def run(config: Dict[str, Any], case: Path, confirm_sha256: str, snapshot_confirmed: bool = False) -> Dict[str, Any]:
+def run(config: Dict[str, Any], case: Path, confirm_sha256: str, snapshot_confirmed: bool = False,
+        export: str = "") -> Dict[str, Any]:
     """Runs the sample under mal_unpack on an isolated VM. Raises ``gate.GateRefused`` anywhere else."""
     case = Path(case)
     sample = case / "sample.bin"
     passed = gate.check(config, sample, confirm_sha256, dynamic=True, snapshot_confirmed=snapshot_confirmed).require()
     work = Path(tempfile.mkdtemp(prefix="malnex_dynamic_"))
     try:
-        target, out = work / "sample.exe", work / "out"
-        argv = command(config, sample, target, out)
+        dll = _machine(sample.read_bytes())[1]
+        target, out = work / ("sample.dll" if dll else "sample.exe"), work / "out"
+        argv = command(config, sample, target, out, export)
         shutil.copyfile(sample, target)
         out.mkdir()
         limit = int(argv[argv.index("/timeout") + 1]) / 1000.0 + 60
@@ -104,7 +137,8 @@ def run(config: Dict[str, Any], case: Path, confirm_sha256: str, snapshot_confir
                 shutil.copyfile(item["path"], saved)
                 saved.chmod(stat.S_IREAD)
             item["path"] = str(saved)
-        result.update({"status": status, "log": log, "next": "revert the VM snapshot", "tag": passed.tag})
+        result.update({"status": status, "log": log, "next": "revert the VM snapshot", "tag": passed.tag,
+                       "host": "rundll32 " + argv[argv.index("/cmd") + 1].split(",", 1)[1] if "/cmd" in argv else "exe"})
         if passed.warnings:   # the analyst ran it with the network up: the sample may have reached the network
             result["network_up"] = list(passed.warnings)
             result["next"] = "revert the VM snapshot now; the sample ran with the network up and may have contacted its servers"

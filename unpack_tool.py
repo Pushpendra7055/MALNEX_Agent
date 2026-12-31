@@ -137,6 +137,7 @@ def main() -> int:
             item.add_argument("--confirm", required=True, help="the sample's full SHA-256: the analyst's confirmation")
         if name == "dynamic":
             item.add_argument("--snapshot-taken", action="store_true", help="a revertible VM snapshot was taken")
+            item.add_argument("--export", default="", help="DLL only: export rundll32 calls (default: first named export, else #1)")
     args = parser.parse_args()
     config = load_config()
     case = find_case(args.case)
@@ -163,7 +164,7 @@ def main() -> int:
             return 0
         from engine.unpack import dynamic
 
-        result = dynamic.run(config, case, args.confirm, snapshot_confirmed=args.snapshot_taken)
+        result = dynamic.run(config, case, args.confirm, snapshot_confirmed=args.snapshot_taken, export=args.export)
     except gate.GateRefused as exc:
         show({"refused": str(exc), "hint": "python -I unpack_tool.py status {0}".format(case.name[:12])})
         return 2

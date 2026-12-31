@@ -698,6 +698,7 @@ function renderActions(item, pane) {
       <button type="button" data-act="emulate"${gates.emulation.ready ? "" : " disabled"}>Emulate</button></div>
     <div class="act danger"><h4><span class="tag lock">DYNAMIC</span>Dynamic unpack (mal_unpack)</h4>
       <p><b style="color:var(--rose2)">Runs the sample.</b> Isolated VM only, with a revertible snapshot; revert it afterwards.</p>${missing(gates.dynamic.missing)}${risk(gates.dynamic.risk)}
+      <input type="text" id="a_export" placeholder="DLL only: export to call (default: first export, else #1)" spellcheck="false">
       <label><input type="checkbox" id="a_snap"> a revertible VM snapshot was taken</label>
       <button type="button" data-act="dynamic"${gates.dynamic.ready ? "" : " disabled"}>Run mal_unpack</button></div>
   </div><div class="hint">SHA-256 of this case: <span class="mono">${esc(item.sha256)}</span> &middot; actions run in the queue and can be cancelled there; Emulate and mal_unpack ask you to confirm this sample</div>${history}`;
@@ -720,7 +721,7 @@ function renderActions(item, pane) {
                 : "mal_unpack RUNS the sample on this VM. Keep the network off and revert the snapshot afterwards. Results are tagged [DYNAMIC].", items: [item.name, item.sha256] });
         if (!yes) return;
         body.confirm = item.sha256;
-        if (kind === "dynamic") body.snapshot = true;
+        if (kind === "dynamic") { body.snapshot = true; body.export = $("a_export").value.trim(); }
       }
       button.disabled = true;
       try {
