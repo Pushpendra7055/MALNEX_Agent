@@ -233,6 +233,7 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
         reason += " | AI: " + str(verdict["model_rationale"])[:300]
     if verdict.get("ai_cleared") and final == CLEAN:
         warnings.insert(0, "CLEAN from the AI review of the code (the local engine called it SUSPICIOUS): check the AI tab")
+    out["justification"] = justify(verdict, facts, image) if final == CLEAN else []
     out.update({"final": final, "reason": reason, "next_step": step, "warnings": warnings,
                 "needs_review": bool(final == INCONCLUSIVE or label == "SUSPICIOUS-INCONCLUSIVE"
                                      or (final == CLEAN and warnings and image is None))})
@@ -303,6 +304,61 @@ def _decided(verdict: Dict[str, Any], evidence: List[tuple], strict: bool = Fals
     if pup:
         return PUP, "{0} (behaviour: {1})".format(top or "potentially unwanted behaviour", ", ".join(pup)), ", ".join(pup)
     return None
+
+
+#: behaviour the engine looks for, with the evidence categories that stand for it
+CHECKED_BEHAVIOUR = (("credential theft", {"credential_theft"}), ("keylogging", {"keylogging"}),
+                     ("remote control / backdoor", {"remote_control", "c2"}), ("process injection", {"injection"}),
+                     ("persistence", {"persistence"}), ("ransomware / file encryption", {"ransomware"}),
+                     ("file infection", {"file_infector"}), ("download-and-execute", {"download_execute", "raw_ip_downloader"}),
+                     ("anti-analysis", {"anti_analysis", "anti_debug", "evasion", "evasive_code"}))
+
+
+def justify(verdict: Dict[str, Any], facts: Dict[str, Any], image: Optional[Dict[str, Any]] = None) -> List[str]:
+    """Why a file is CLEAN: what was examined and what was found, one checkable line each."""
+    lines: List[str] = []
+    if image is not None:
+        lines.append("the packed file was unpacked ({0}); the unpacked program, child case {1}, was analysed in full and is "
+                     "clean: its own justification is in that case".format(image.get("via") or "static unpack",
+                                                                           str(image.get("sha256") or "")[:12]))
+    total, author = int(verdict.get("total_functions") or 0), int(verdict.get("author_functions") or 0)
+    if total:
+        lines.append("code read: {0} author function(s) of {1} ({2}); library code identified and set aside".format(
+            author, total, verdict.get("language") or "unknown language"))
+    elif (verdict.get("dotnet") or {}).get("code_visible"):
+        lines.append(".NET code read: the managed method bodies were decompiled and checked")
+    cats = {str(item) for item in verdict.get("categories") or ()}
+    absent = [label for label, names in CHECKED_BEHAVIOUR if not names & cats]
+    present = [label for label, names in CHECKED_BEHAVIOUR if names & cats]
+    if absent:
+        lines.append("no evidence of: " + ", ".join(absent))
+    if present:
+        lines.append("seen but too weak to matter (see the weak indicators): " + ", ".join(present))
+    rules = verdict.get("family_rules") or []
+    lines.append("no YARA or family rule matched" if not rules else "rules matched only: " + ", ".join(
+        str(item.get("rule")) for item in rules[:4] if isinstance(item, dict)))
+    layers = facts.get("layers") or {}
+    if isinstance(layers, dict) and layers.get("layers") is not None:
+        lines.append("layer peel: {0} layer(s), {1} hidden payload(s), {2} hidden indicator(s)".format(
+            layers.get("layers"), len(layers.get("final_payloads") or []), len(layers.get("hidden_indicators") or [])))
+    packing = verdict.get("packing_indicators") or []
+    lines.append("no packing or encryption of the code" if not packing else "packing signals checked: " + "; ".join(map(str, packing[:3])))
+    kids = [item for item in verdict.get("children") or () if isinstance(item, dict)]
+    if kids:
+        lines.append("{0} embedded / recovered file(s) triaged: {1}".format(len(kids), ", ".join(
+            "{0} {1}".format(str(item.get("sha256") or "")[:12], item.get("classification") or "?") for item in kids[:5])))
+    for weight, text in weights(verdict.get("mitigating")):
+        if weight < 0:
+            lines.append("supports clean ({0}): {1}".format(weight, text))
+    weak = [text for weight, text in weights(verdict.get("evidence")) if 0 < weight]
+    if weak:
+        lines.append("weak indicators seen and judged ordinary (score {0}/100): {1}".format(verdict.get("score", 0), "; ".join(weak[:3])))
+    if verdict.get("ai_cleared"):
+        lines.append("AI review of the code (every finding confirmed by the engine): " + str(verdict.get("model_rationale") or "")[:300])
+        for item in verdict.get("ai_findings") or []:
+            if isinstance(item, dict) and item.get("tag") == "CONFIRMED":
+                lines.append("  [CONFIRMED] {0} ({1})".format(item.get("description"), "; ".join(item.get("evidence") or [])[:160]))
+    return lines
 
 
 ENGINE_TO_FINAL = {"MALWARE": MALWARE, "PUP/PUA": PUP, "PUP": PUP, "LEGITIMATE": CLEAN, "SUSPICIOUS-INCONCLUSIVE": INCONCLUSIVE}

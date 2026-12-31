@@ -673,6 +673,7 @@ function renderPane(item) {
       <dt>Confidence</dt><dd>${conf(item.confidence)} ${item.score != null ? '<span class="mono">&middot; score ' + esc(item.score) + "/100</span>" : ""}</dd>
       <dt>Reason</dt><dd>${highlight(item.reason || "-", HL_OUTPUT)}</dd>
       <dt>Next step</dt><dd>${esc(item.next_step || "-")}</dd>
+      ${(item.justification || []).length ? `<dt>Why clean</dt><dd><ul>${item.justification.map((line) => `<li>${highlight(line, HL_OUTPUT)}</li>`).join("")}</ul></dd>` : ""}
       ${chain.length ? `<dt>Chain</dt><dd>${chain.map((node) => `<a href="#" class="chainlink" data-open="${esc(node.record.sha256)}" style="margin-left:${(node.depth - 1) * 16}px;display:block">&#8627; ${badge(node.item ? vkey(node.item) : ENGINE_CLASS[node.record.classification] || "ERROR")} ${esc(node.item ? shortName(node.item.name) : String(node.record.sha256).slice(0, 12))} <span class="mono">${esc(node.record.via || "")}</span></a>`).join("")}</dd>` : ""}
       <dt>Warnings</dt><dd>${list(item.warnings)}</dd>
       <dt>Review</dt><dd>${item.needs_review ? '<span style="color:var(--pup);font-weight:700">needs review</span>' : "no"}</dd>

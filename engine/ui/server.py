@@ -45,7 +45,7 @@ CASE_FILES = {"report.html": "text/html", "report.md": "text/plain", "triage.md"
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._ -]+")
 _FIELDS = ("final", "classification", "subtype", "confidence", "score", "reason", "next_step", "warnings", "needs_review",
-           "family")
+           "family", "justification")
 
 
 def _read(path: Path) -> Dict[str, Any]:

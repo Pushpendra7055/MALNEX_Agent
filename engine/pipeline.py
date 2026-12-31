@@ -559,6 +559,7 @@ def _finish(config: Dict[str, Any], case: Path, verdict: Dict[str, Any], facts: 
         _write(case / "verdict.json", verdict)
     lines = ["FINAL: {0} - {1}".format(verdict["final"], verdict["reason"])]
     lines += ["  next step: " + verdict["next_step"]] if verdict.get("next_step") else []
+    lines += ["  why clean: " + item for item in verdict.get("justification") or []]
     lines += ["  warning: " + item for item in verdict.get("warnings") or []]
     for item in verdict.get("children") or []:
         lines.append("  contains {0}: {1} {2} ({3})".format(str(item.get("sha256") or item.get("name"))[:60],
