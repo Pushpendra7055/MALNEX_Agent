@@ -152,10 +152,17 @@ they are copied to `inbox\` and queued. The samples are never run.
 
 - **Parallel:** one queue for every submission; the *Parallel samples* box (or `malnex ui --workers N`) sets how many run
   at once, each in its own process. The suggested number comes from CPU and RAM (about 4 GB per Ghidra export).
-- **Cancel:** `×` on a queued sample removes it; on a running one it ends the whole process tree (Ghidra included).
-  *Cancel all* stops everything.
+- **Cancel / Remove:** *Cancel* on a queued sample takes it out of the queue; on a running one it ends the whole process
+  tree (Ghidra included). *Remove* drops a finished job from the list. *Cancel all* stops everything; *Delete* / *Clear
+  all* remove cases with their files.
+- **Reuse:** a sample already analysed with the same engine, rules and learned data is shown from its last run at once
+  (tagged *cached*); *re-run Ghidra* or the case's *Re-triage* analyses it again.
 - **Options:** static unpacking and deobfuscation (UPX, carving, decode recipes, de4dot) are part of every triage.
-  *AI investigation after triage* is offered when `ai.enabled` is true in `config\pipeline.json` (the UI never turns it on).
+  *AI investigation after triage*: ticking it while AI is off asks you to turn AI on first.
+- **Settings (gear, top right):** the AI switch, the default provider and model (saved to `config\pipeline.json`), and
+  each provider's sign-in state with *Sign in* / *Sign out* / *Test*: Claude Code, Codex and Gemini CLI open their own
+  browser login, ChatGPT its browser OAuth; API-key providers read the key from the environment (malnex stores none).
+  `?settings=1` opens the panel.
 - **Actions tab of a case:** AI investigation, UPX unpack, re-triage, and, behind the isolation gate, Speakeasy emulation
   `[EMULATED]` and mal_unpack `[DYNAMIC]`. Each gated run needs the sample's full SHA-256 pasted as confirmation, and
   mal_unpack also a VM snapshot; the tab shows what this host is missing.

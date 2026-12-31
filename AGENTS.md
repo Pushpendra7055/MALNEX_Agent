@@ -41,7 +41,7 @@ Read `design.md` before changing the pipeline. It is the source of truth for lay
   sign-in (`malnex ai login <provider>`, `malnex ai providers` shows the state). `chatgpt` (browser) and `gemini`, `openai`,
   `claude` (API key) also work. No token is ever stored by malnex.
 - Every provider request runs without tools, in an empty folder: the model can only answer with text.
-- `ai.enabled` stays false until the analyst turns it on; never turn it on yourself.
+- `ai.enabled` stays false until the analyst turns it on (in `config\pipeline.json` or the UI's Settings panel); never turn it on yourself.
 
 ## Portability
 - The project must work on any PC. Never write an absolute path of this PC into a file that is packaged: this PC's paths go

@@ -428,6 +428,150 @@ class Gates:
             self._value, self._stamp = value, time.time()
         return value
 
+    def forget(self) -> None:
+        with self._lock:
+            self._value = None
+
+
+class Settings:
+    """The AI settings the analyst changes in the UI: ai.enabled / provider / model in config\\pipeline.json, and the
+    providers' own sign-in (the CLIs' browser login, ChatGPT's browser OAuth). API keys are never typed or stored here:
+    they come from the environment variable or the IDA plugin's key store, and only their source is shown."""
+
+    KINDS = {"claude_code": "cli", "codex": "cli", "gemini_cli": "cli", "chatgpt": "browser",
+             "gemini": "key", "openai": "key", "claude": "key"}
+
+    def __init__(self, gates: "Gates") -> None:
+        self.gates = gates
+        self._lock = threading.Lock()
+        self._busy: Dict[str, str] = {}
+        self._message: Dict[str, Dict[str, Any]] = {}
+        self._status: Dict[str, Any] = {}
+        self._stamp = 0.0
+
+    @staticmethod
+    def _status_of(config: Dict[str, Any], name: str) -> Dict[str, Any]:
+        from engine.ai import agent_clis, session
+
+        kind = Settings.KINDS[name]
+        try:
+            if kind == "cli":
+                found = agent_clis.status(name, session.cli_path(config, name))
+                return {"installed": bool(found.get("installed")), "signed_in": bool(found.get("signed_in")),
+                        "detail": str(found.get("detail") or "")}
+            if kind == "browser":
+                from ida_ai_malware_analyst_plugin.llm import chatgpt
+
+                try:
+                    record = chatgpt._load_credentials()
+                except Exception:
+                    record = None
+                email = chatgpt.signed_in_email() if record else None
+                return {"installed": True, "signed_in": bool(record),
+                        "detail": ("signed in" + (" as " + email if email else "")) if record else "not signed in"}
+            from ida_ai_malware_analyst_plugin.core import keystore
+
+            source = keystore.key_source(name)
+            names = " or ".join(keystore.KEY_ENV_VARS.get(name, ()))
+            return {"installed": True, "signed_in": bool(source),
+                    "detail": ("API key from " + (source[4:] + " (environment)" if source.startswith("env:") else "the IDA plugin's key store"))
+                    if source else "no API key: set " + names + " in the environment"}
+        except Exception as exc:   # a broken CLI never breaks the panel
+            return {"installed": False, "signed_in": False, "detail": "{0}: {1}".format(type(exc).__name__, str(exc)[:160])}
+
+    def view(self, refresh: bool = False) -> Dict[str, Any]:
+        from engine.ai import session
+        from engine.config import load_config
+
+        config = load_config()
+        ai = config.get("ai") if isinstance(config.get("ai"), dict) else {}
+        active = session.provider_name(config)
+        with self._lock:
+            stale = refresh or time.time() - self._stamp > 30 or not self._status
+        if stale:
+            found = {name: self._status_of(config, name) for name in session.PROVIDERS}
+            with self._lock:
+                self._status, self._stamp = found, time.time()
+        with self._lock:
+            rows = [dict(self._status.get(name) or {}, provider=name, label=label, kind=self.KINDS.get(name, "key"),
+                         active=name == active, busy=self._busy.get(name, ""), message=self._message.get(name))
+                    for name, label in session.PROVIDERS.items()]
+        models = ai.get("models") if isinstance(ai.get("models"), dict) else {}
+        return {"enabled": ai.get("enabled") is True, "provider": active,
+                "model": str(models.get(active) or (ai.get("model") or "")), "providers": rows}
+
+    def save(self, values: Dict[str, Any]) -> Dict[str, Any]:
+        """Write the AI choices into config\\pipeline.json (the PC's own settings file; the other keys are kept)."""
+        from engine.ai import session
+
+        path = ROOT / "config" / "pipeline.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
+        except ValueError as exc:
+            raise ValueError("config\\pipeline.json is not valid JSON: {0}".format(exc)) from None
+        ai = data.get("ai") if isinstance(data.get("ai"), dict) else {}
+        if "enabled" in values:
+            ai["enabled"] = values["enabled"] is True
+        provider = str(values.get("provider") or "").strip().lower()
+        if provider:
+            if provider not in session.PROVIDERS:
+                raise ValueError("unknown AI provider: " + provider)
+            ai["provider"] = provider
+        if "model" in values:
+            model = str(values.get("model") or "").strip()
+            if len(model) > 120 or not re.match(r"^[A-Za-z0-9._:/-]*$", model):
+                raise ValueError("model names are letters, digits and . _ : / -")
+            models = ai.get("models") if isinstance(ai.get("models"), dict) else {}
+            models[provider or str(ai.get("provider") or "claude_code")] = model
+            ai["models"] = models
+        data["ai"] = ai
+        temp = path.with_suffix(".json.tmp")
+        temp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(temp, path)
+        self.gates.forget()
+        return self.view()
+
+    def start(self, provider: str, action: str) -> None:
+        kind = self.KINDS.get(provider)
+        if kind is None:
+            raise ValueError("unknown AI provider: " + provider)
+        if action not in ("login", "logout", "test") or (kind == "key" and action != "test"):
+            raise ValueError("{0} is not available for {1} (an API key comes from the environment)".format(action, provider))
+        with self._lock:
+            if self._busy.get(provider):
+                raise ValueError("{0} is already busy: {1}".format(provider, self._busy[provider]))
+            self._busy[provider] = action
+            self._message.pop(provider, None)
+        threading.Thread(target=self._run, args=(provider, action), daemon=True).start()
+
+    def _run(self, provider: str, action: str) -> None:
+        from engine.ai import agent_clis, session
+        from engine.config import load_config
+
+        ok, text = True, ""
+        try:
+            config = load_config()
+            kind = self.KINDS[provider]
+            if action == "test":
+                health = session.build_provider(config, provider, check_enabled=False).health_check()
+                ok = bool(health.available)
+                text = ("works" + (" (model " + health.model + ")" if getattr(health, "model", "") else "")) if ok else str(health.detail or "not available")
+            elif kind == "cli":
+                found = (agent_clis.sign_in if action == "login" else agent_clis.sign_out)(provider, session.cli_path(config, provider))
+                ok = bool(found.get("signed_in")) == (action == "login")
+                text = str(found.get("detail") or "")
+            else:
+                from ida_ai_malware_analyst_plugin.llm import chatgpt
+
+                text = str((chatgpt.sign_in() if action == "login" else chatgpt.sign_out()) or "done")
+        except Exception as exc:
+            ok, text = False, "{0}: {1}".format(type(exc).__name__, str(exc)[:240])
+        with self._lock:
+            self._busy.pop(provider, None)
+            self._message[provider] = {"ok": ok, "action": action, "text": text, "at": time.time()}
+            self._stamp = 0.0      # status again on the next view
+        self.gates.forget()
+
 
 def _page(token: str) -> bytes:
     text = (HERE / "index.html").read_text(encoding="utf-8")
@@ -436,6 +580,7 @@ def _page(token: str) -> bytes:
 
 def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int], gates: Optional[Gates] = None):
     gates = gates or Gates()
+    settings = Settings(gates)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "malnex-ui"
@@ -501,6 +646,8 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int],
                             "cases": library.recent(int((query.get("limit") or ["200"])[0]))})
             elif path == "/api/gates":
                 self._json(gates.get())
+            elif path == "/api/settings":
+                self._json(settings.view(refresh=bool((query.get("refresh") or [""])[0])))
             elif path == "/api/case":
                 sha = (query.get("sha256") or [""])[0]
                 if _SHA.match(sha) and (CASES / sha).is_dir():
@@ -580,6 +727,17 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int],
                 self._json(result)
             elif path == "/api/action":
                 self._action(body)
+            elif path == "/api/settings":
+                try:
+                    self._json(settings.save({key: body[key] for key in ("enabled", "provider", "model") if key in body}))
+                except ValueError as exc:
+                    self._json({"error": str(exc)}, 400)
+            elif path == "/api/signin":
+                try:
+                    settings.start(str(body.get("provider") or ""), str(body.get("action") or ""))
+                    self._json({"started": True})
+                except ValueError as exc:
+                    self._json({"error": str(exc)}, 409)
             elif path == "/api/clear":
                 ids = body.get("ids")
                 jobs.clear_done([int(item) for item in ids if str(item).isdigit()] if isinstance(ids, list) else None)

@@ -233,6 +233,37 @@
   .dialog .dbtns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
   .dialog .dbtns button { padding: 8px 16px; }
   .dialog.danger .dbtns .ok { background: linear-gradient(135deg, #e11d48, #8b5cf6); }
+  .gear { width: 34px; height: 30px; padding: 0; display: grid; place-items: center; border-radius: 10px; background: var(--panel2);
+          border: 1px solid var(--line2); color: var(--muted); cursor: pointer; transition: color .2s, border-color .2s, transform .4s; }
+  .gear:hover { color: var(--cyan); border-color: var(--cyan); transform: rotate(45deg); }
+  .gear svg { width: 17px; height: 17px; }
+  .dialog.wide { width: min(720px, 100%); max-height: calc(100vh - 40px); overflow: auto; }
+  .setrow { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .setrow .grow { flex: 1; min-width: 0; }
+  .setrow b { font-size: 13.5px; }
+  .setrow small { display: block; color: var(--muted); font-size: 12px; line-height: 1.45; margin-top: 2px; }
+  .switch { position: relative; width: 46px; height: 25px; flex: none; border-radius: 13px; border: 1px solid var(--line2); background: var(--panel2);
+            cursor: pointer; padding: 0; transition: background .3s, border-color .3s; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 17px; height: 17px; border-radius: 50%; background: var(--faint);
+                   transition: transform .3s cubic-bezier(.2, .9, .3, 1.2), background .3s; }
+  .switch.on { background: color-mix(in srgb, var(--cyan) 22%, var(--panel2)); border-color: var(--cyan); }
+  .switch.on::after { transform: translateX(21px); background: var(--grad); }
+  .provs { margin-top: 6px; display: grid; gap: 8px; }
+  .prov { display: grid; grid-template-columns: 18px 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 11px;
+          border: 1px solid var(--line); background: var(--bg2); transition: border-color .2s, background .2s; }
+  .prov.sel { border-color: color-mix(in srgb, var(--cyan) 55%, var(--line)); background: color-mix(in srgb, var(--cyan) 6%, var(--bg2)); }
+  .prov input { margin: 0; }
+  .prov .pname { font-weight: 600; font-size: 13px; }
+  .prov .pdet { color: var(--muted); font-size: 11.5px; font-family: var(--mono); margin-top: 2px; overflow-wrap: anywhere; }
+  .prov .pmsg { font-size: 11.5px; margin-top: 3px; }
+  .prov .pmsg.ok { color: var(--clean); } .prov .pmsg.bad { color: var(--rose2); }
+  .prov .pbtn { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .prov .pbtn button { padding: 4px 10px; font-size: 12px; }
+  .chip { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; font: 700 10px var(--mono); letter-spacing: .5px;
+          border: 1px solid var(--line2); color: var(--faint); vertical-align: 1px; }
+  .chip.in { color: var(--clean); border-color: color-mix(in srgb, var(--clean) 45%, transparent); }
+  .chip.wait { color: var(--cyan); border-color: var(--cyan); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .45; } }
   .toasts { position: fixed; right: 22px; bottom: 22px; z-index: 60; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
   .toast { pointer-events: auto; max-width: 380px; padding: 11px 14px 11px 16px; border-radius: 12px; font-size: 13px; color: var(--text);
            background: var(--panel-solid); border: 1px solid var(--line2); box-shadow: 0 14px 34px rgba(0, 0, 0, .35);
@@ -289,6 +320,9 @@
   <div class="right">
     <span class="pill safe" title="Static analysis: the samples are copied and read, never run">&#x1F6E1; samples never executed</span>
     <span class="pill"><span class="dot" id="dot"></span><span id="status">connecting&hellip;</span></span>
+    <button class="gear" id="settings" type="button" title="Settings: AI provider and sign-in" aria-label="Settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
     <button class="theme" id="theme" type="button" title="Dark / light theme" aria-label="Toggle dark or light theme">
       <span class="knob">
         <svg class="moon" viewBox="0 0 24 24" fill="currentColor"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
@@ -620,9 +654,9 @@ function renderActions(item, pane) {
   pane.innerHTML = `<div class="actions">
     <div class="act"><h4><span class="tag ${gates.ai.enabled ? "on" : "lock"}">L4</span>AI investigation</h4>
       <p>Runs the AI on this case's facts (text only, no tools) when a trigger holds; its evidence can only raise the verdict.</p>
-      ${gates.ai.enabled ? "" : '<div class="miss">ai.enabled is off in config\\pipeline.json: the analyst turns it on there (it sends sample-derived text to the provider)</div>'}
+      ${gates.ai.enabled ? "" : '<div class="miss">AI is off: pressing the button asks to turn it on (it sends sample-derived text to the provider) &middot; <a href="#" id="a_settings">Settings</a></div>'}
       <select id="a_provider">${providerOptions("")}</select>
-      <button type="button" data-act="ai"${gates.ai.enabled ? "" : " disabled"}>Investigate with AI</button></div>
+      <button type="button" data-act="ai">Investigate with AI</button></div>
     <div class="act"><h4><span class="tag on">STATIC</span>UPX unpack</h4>
       <p>upx -d on a copy of the sample, then a re-triage so the unpacked image becomes a child case. Nothing runs.</p>
       <button type="button" data-act="upx">Unpack UPX</button></div>
@@ -639,11 +673,12 @@ function renderActions(item, pane) {
       <label><input type="checkbox" id="a_snap"> a revertible VM snapshot was taken</label>
       <button type="button" data-act="dynamic"${gates.dynamic.ready ? "" : " disabled"}>Run mal_unpack</button></div>
   </div><div class="hint">SHA-256 of this case: <span class="mono">${esc(item.sha256)}</span> &middot; actions run in the queue and can be cancelled there</div>${history}`;
+  if ($("a_settings")) $("a_settings").onclick = (event) => { event.preventDefault(); openSettings(); };
   pane.querySelectorAll("[data-act]").forEach((button) => {
     button.onclick = async () => {
       const kind = button.dataset.act;
       const body = { kind, sha256: item.sha256 };
-      if (kind === "ai") body.provider = $("a_provider").value;
+      if (kind === "ai") { if (!(await ensureAi())) return; body.provider = $("a_provider").value; }
       if (kind === "emulate") body.confirm = $("a_confirm_e").value;
       if (kind === "dynamic") { body.confirm = $("a_confirm_d").value; body.snapshot = $("a_snap").checked; }
       button.disabled = true;
@@ -653,6 +688,89 @@ function renderActions(item, pane) {
     };
   });
 }
+// ---- settings: AI switch, provider, model, sign-in ---------------------------------------------------------
+async function setAi(values) {
+  const data = await api("/api/settings", values);
+  await loadGates();
+  return data;
+}
+async function ensureAi() {
+  if (state.gates && state.gates.ai.enabled) return true;
+  const yes = await ask({ title: "Turn on AI investigation?", ok: "Turn on", cancel: "Not now",
+    text: "The AI reads this case's facts (strings, decompiled code, indicators) as text, with no tools, and its evidence can only raise the local verdict. It sends sample-derived text to the provider you choose in Settings." });
+  if (!yes) return false;
+  try { await setAi({ enabled: true }); say("AI investigation is on (config\\pipeline.json)"); return true; }
+  catch (error) { say(error.message, true); return false; }
+}
+function providerRow(row, current) {
+  const chip = row.busy ? `<span class="chip wait">${esc(row.busy === "login" ? "signing in" : row.busy)}&hellip;</span>`
+    : row.signed_in ? `<span class="chip in">${row.kind === "key" ? "KEY" : "SIGNED IN"}</span>`
+    : `<span class="chip">${row.installed === false ? "NOT INSTALLED" : row.kind === "key" ? "NO KEY" : "SIGNED OUT"}</span>`;
+  const message = row.message ? `<div class="pmsg ${row.message.ok ? "ok" : "bad"}">${esc(row.message.action)}: ${esc(row.message.text)}</div>` : "";
+  const busy = row.busy ? " disabled" : "";
+  const buttons = row.kind === "key"
+    ? `<button class="ghost" data-sign="test" data-p="${esc(row.provider)}" type="button"${busy}>Test</button>`
+    : (row.signed_in
+      ? `<button class="ghost" data-sign="test" data-p="${esc(row.provider)}" type="button"${busy}>Test</button><button class="ghost" data-sign="logout" data-p="${esc(row.provider)}" type="button"${busy}>Sign out</button>`
+      : `<button data-sign="login" data-p="${esc(row.provider)}" type="button"${busy || (row.installed === false ? " disabled" : "")}>Sign in</button>`);
+  return `<label class="prov${row.provider === current ? " sel" : ""}"><input type="radio" name="prov" value="${esc(row.provider)}"${row.provider === current ? " checked" : ""}>
+    <div><div class="pname">${esc(row.label.split(" (")[0])}${chip}</div><div class="pdet">${esc(row.detail || "")}</div>${message}</div>
+    <div class="pbtn">${buttons}</div></label>`;
+}
+async function openSettings() {
+  const shade = document.createElement("div");
+  shade.className = "modal";
+  shade.innerHTML = `<div class="dialog wide" role="dialog" aria-modal="true"><div class="dico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></div>
+    <h3>Settings</h3><p>Saved to config\\pipeline.json on this PC. Sign-in uses each provider's own browser login; malnex stores no password or token.</p>
+    <div id="setbody"><div class="empty">checking the providers&hellip;</div></div>
+    <div class="dbtns"><button class="ghost" id="setrefresh" type="button">Refresh</button><button class="ok" id="setclose" type="button">Done</button></div></div>`;
+  document.body.appendChild(shade);
+  let timer = 0, closed = false;
+  const close = () => { closed = true; clearTimeout(timer); document.removeEventListener("keydown", keys, true); shade.classList.remove("show"); setTimeout(() => shade.remove(), 260); };
+  const keys = (event) => { if (event.key === "Escape") { event.preventDefault(); close(); } };
+  document.addEventListener("keydown", keys, true);
+  shade.addEventListener("click", (event) => { if (event.target === shade) close(); });
+  shade.querySelector("#setclose").onclick = close;
+  const draw = (data) => {
+    const body = shade.querySelector("#setbody");
+    const active = document.activeElement && document.activeElement.id === "setmodel";
+    body.innerHTML = `<div class="setrow"><div class="grow"><b>AI investigation</b><small>${data.enabled ? "On: after triage, and from a case's Actions tab, the AI investigates when a trigger holds." : "Off: nothing is sent to any provider."}</small></div>
+        <button class="switch${data.enabled ? " on" : ""}" id="setai" type="button" role="switch" aria-checked="${data.enabled}"></button></div>
+      <div class="setrow" style="border-bottom:0;padding-bottom:4px"><div class="grow"><b>Provider</b><small>the one used when a job names none</small></div>
+        <input id="setmodel" type="text" placeholder="model (provider default)" spellcheck="false" style="width:200px" value="${esc(data.model)}"></div>
+      <div class="provs">${data.providers.map((row) => providerRow(row, data.provider)).join("")}</div>`;
+    if (active) { const box = body.querySelector("#setmodel"); box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+    body.querySelector("#setai").onclick = async () => {
+      const on = !data.enabled;
+      if (on && !(await ask({ title: "Turn on AI investigation?", ok: "Turn on", cancel: "Not now",
+        text: "It sends sample-derived text (strings, decompiled code, indicators) to the selected provider. Its evidence can only raise the local verdict." }))) return;
+      try { draw(await setAi({ enabled: on })); say(on ? "AI investigation is on" : "AI investigation is off"); } catch (error) { say(error.message, true); }
+    };
+    body.querySelectorAll('input[name="prov"]').forEach((radio) => { radio.onchange = async () => {
+      try { draw(await setAi({ provider: radio.value })); say("provider: " + radio.value); } catch (error) { say(error.message, true); }
+    }; });
+    const model = body.querySelector("#setmodel");
+    model.onchange = async () => { try { draw(await setAi({ provider: data.provider, model: model.value })); say("model saved"); } catch (error) { say(error.message, true); } };
+    body.querySelectorAll("[data-sign]").forEach((button) => { button.onclick = async (event) => {
+      event.preventDefault(); event.stopPropagation(); button.disabled = true;
+      try {
+        await api("/api/signin", { provider: button.dataset.p, action: button.dataset.sign });
+        if (button.dataset.sign === "login") say("sign-in opened: finish it in the browser window");
+        poll(400);
+      } catch (error) { say(error.message, true); button.disabled = false; }
+    }; });
+    if (data.providers.some((row) => row.busy)) poll(1500);
+  };
+  const load = async (refresh) => {
+    try { const data = await api("/api/settings" + (refresh ? "?refresh=1" : "")); if (!closed) draw(data); }
+    catch (error) { say(error.message, true); }
+  };
+  const poll = (ms) => { clearTimeout(timer); timer = setTimeout(() => load(false), ms); };
+  shade.querySelector("#setrefresh").onclick = () => load(true);
+  requestAnimationFrame(() => requestAnimationFrame(() => shade.classList.add("show")));
+  await load(false);
+}
+
 async function removeCases(shas, all) {
   const names = shas.map((sha) => (state.cases.find((item) => item.sha256 === sha) || {}).name || sha.slice(0, 12));
   const sure = await ask({
@@ -674,10 +792,11 @@ function renderDetailAgain() { $("detail").innerHTML = ""; renderDetail(); }
 async function loadGates() {
   try { state.gates = await api("/api/gates"); } catch (_e) { return; }
   const gates = state.gates;
-  $("ai").disabled = !gates.ai.enabled; $("provider").disabled = !gates.ai.enabled;
+  $("ai").disabled = false; $("provider").disabled = false;
   $("optai").classList.toggle("off", !gates.ai.enabled);
+  if (!gates.ai.enabled) $("ai").checked = false;
   $("provider").innerHTML = providerOptions($("provider").value);
-  $("optai").title = gates.ai.enabled ? "after each triage, the AI investigates when a trigger holds" : "off: set ai.enabled = true in config\\pipeline.json to use it";
+  $("optai").title = gates.ai.enabled ? "after each triage, the AI investigates when a trigger holds" : "AI is off: ticking this asks to turn it on (Settings)";
   $("dyntag").textContent = gates.dynamic.ready ? "READY" : "GATED";
   $("dyntag").className = "tag " + (gates.dynamic.ready ? "on" : "lock");
 }
@@ -754,7 +873,7 @@ $("go").onclick = async () => {
     const saved = await uploadStaged();
     const paths = saved.concat($("paths").value.split("\n")).join("\n");
     const data = await api("/api/triage", { paths, recursive: $("recursive").checked, rescan: $("rescan").checked,
-                                            ai: $("ai").checked && !$("ai").disabled, provider: $("provider").value });
+                                            ai: $("ai").checked, provider: $("provider").value });
     say(`${data.added} sample(s) queued` + (data.missing.length ? ` \u00b7 not found: ${data.missing.join(", ")}` : ""), data.missing.length > 0);
     state.staged = []; renderStaged();
     if (data.added) $("paths").value = "";
@@ -767,6 +886,9 @@ $("workers").onchange = () => {
   if (value > state.suggested) say(`${value} workers: above the suggested ${state.suggested}; a Ghidra export that runs out of memory is retried alone`);
   api("/api/workers", { workers: value }).then(refresh).catch((error) => say(error.message, true));
 };
+$("settings").onclick = () => openSettings();
+if (link.get("settings")) setTimeout(openSettings, 200);       // ?settings=1 opens the panel
+$("ai").onchange = async () => { if ($("ai").checked && !(await ensureAi())) $("ai").checked = false; };
 $("cancelall").onclick = async () => {
   if (await ask({ danger: true, title: "Cancel every job?", text: "Waiting jobs leave the queue; running ones are stopped (their whole process tree). Finished cases stay.", ok: "Cancel all jobs", cancel: "Keep running" }))
     api("/api/cancel", { all: true }).then(refresh).catch((error) => say(error.message, true));
