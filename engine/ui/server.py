@@ -99,6 +99,19 @@ def _text(path: Path, limit: int = 2 * 1024 * 1024) -> str:
         return ""
 
 
+def pending_approvals(library: "Library") -> List[Dict[str, Any]]:
+    """What the AI asked the analyst to allow (emulated unpack, mal_unpack, activating a learned recipe): one toast each."""
+    out: List[Dict[str, Any]] = []
+    for path in sorted(CASES.glob("*/approvals.json")) if CASES.is_dir() else []:
+        try:
+            items = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        name = str((library.get(path.parent.name) or {}).get("name") or path.parent.name[:16])
+        out += [dict(item, sha256=path.parent.name, name=name) for item in items if isinstance(item, dict)]
+    return out
+
+
 def case_detail(sha: str) -> Dict[str, Any]:
     """The tabs of one case: triage text, YARA drafts with their check, indicators. All of it is sample-derived data."""
     case = CASES / sha
@@ -424,7 +437,8 @@ class Queue:
             self._finish(job, state="error", error="timed out after {0:g} s".format(self.timeout))
             return
         output = (done.stdout or "").strip() or (done.stderr or "").strip()
-        failed = done.returncode not in (0,)
+        waiting = job["kind"] == "ai" and done.returncode == 3      # the AI asked the analyst (a toast) and stopped
+        failed = done.returncode not in (0,) and not waiting
         if job["kind"] == "yara" and not job.get("cancel"):   # keep the case's record in step with user_rules.yar
             record = CASES / job["case"] / "yara" / "yara.json"
             data = _read(record)
@@ -446,7 +460,12 @@ class Queue:
             except (OSError, subprocess.TimeoutExpired):
                 pass
         self._finish(job, state="error" if failed else "done", output=output[-6000:],
-                     error="exit {0}".format(done.returncode) if failed else "")
+                     error="exit {0}".format(done.returncode) if failed else "",
+                     note="waiting for your approval" if waiting else job.get("note", ""))
+        if job.get("then_ai") and job["kind"] in ("emuunpack", "dynamic") and not job.get("cancel"):
+            # an unpack the analyst approved for the AI: the investigation goes on (the unpacked chain, or the next
+            # method when this one failed: the plan never repeats a method that was tried)
+            self.add_action("ai", job["case"], job["name"], provider=job.get("provider", ""))
 
     def drop_cases(self, shas: List[str]) -> None:
         """Forget finished jobs of deleted cases (live ones are kept: a running job is cancelled, not hidden)."""
@@ -767,6 +786,7 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int],
             elif path == "/api/state":
                 self._json({"version": __version__, "api": API_LEVEL, "stale": _code_stamp() > _CODE, "workers": jobs.workers, "suggested_workers": jobs.suggested,
                             "max_workers": max(1, os.cpu_count() or 1), "jobs": jobs.snapshot(),
+                            "approvals": pending_approvals(library),
                             "cases": library.recent(int((query.get("limit") or ["200"])[0]))})
             elif path == "/api/gates":
                 self._json(gates.get())
@@ -868,6 +888,8 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int],
                 ids = body.get("ids")
                 jobs.clear_done([int(item) for item in ids if str(item).isdigit()] if isinstance(ids, list) else None)
                 self._json({"ok": True})
+            elif path == "/api/approve":
+                self._approve(body)
             elif path == "/api/open":
                 sha = str(body.get("sha256") or "")
                 if _SHA.match(sha) and (CASES / sha).is_dir() and os.name == "nt":
@@ -884,6 +906,45 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int],
                 self._json({"ok": done.returncode == 0, "output": (done.stdout or done.stderr)[-2000:]})
             else:
                 self._send(404, b'{"error": "not found"}')
+
+        def _approve(self, body: Dict[str, Any]) -> None:
+            """The analyst's answer to an AI request. Approve: the unpack is queued (and the AI investigation runs again
+            after it) or the learned recipe is activated; decline: the request is dropped."""
+            from engine.ai import unpack_plan
+
+            sha = str(body.get("sha256") or "").lower()
+            if not (_SHA.match(sha) and (CASES / sha).is_dir()):
+                self._json({"error": "no such case"}, 404)
+                return
+            found = next((item for item in unpack_plan.approvals(CASES / sha) if item.get("id") == body.get("id")), None)
+            if found is None:
+                self._json({"error": "this request was already answered"}, 404)
+                return
+            if body.get("approve") is not True:
+                unpack_plan.resolve(CASES / sha, found["id"])
+                self._json({"ok": True, "declined": found["kind"]})
+                return
+            name = str((library.get(sha) or {}).get("name") or sha[:16])
+            if found["kind"] == "activate":
+                done = batch.run_tree([sys.executable, "-I", str(ROOT / "knowledge_tool.py"), "activate", str(found.get("target"))], 300)
+                if done.returncode == 0:
+                    unpack_plan.resolve(CASES / sha, found["id"])
+                self._json({"ok": done.returncode == 0, "output": ((done.stdout or "") + (done.stderr or "")).strip()[-600:]})
+                return
+            if found["kind"] not in ("emuunpack", "dynamic"):
+                self._json({"error": "unknown request"}, 400)
+                return
+            if str(body.get("confirm") or "").strip().lower() != sha:   # this very sample (the gate checks it again)
+                self._json({"error": "the confirmation names another sample"}, 400)
+                return
+            if found["kind"] == "dynamic" and body.get("snapshot") is not True:
+                self._json({"error": "confirm that a revertible VM snapshot was taken"}, 400)
+                return
+            if jobs.live_action(found["kind"], sha) is None:
+                jobs.add_action(found["kind"], sha, name, confirm=sha, snapshot=found["kind"] == "dynamic",
+                                then_ai=found.get("then") == "ai", provider=str(found.get("provider") or ""))
+            unpack_plan.resolve(CASES / sha, found["id"])
+            self._json({"ok": True, "queued": found["kind"]})
 
         def _action(self, body: Dict[str, Any]) -> None:
             kind, sha = str(body.get("kind") or ""), str(body.get("sha256") or "").lower()

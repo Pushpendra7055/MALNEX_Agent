@@ -270,6 +270,8 @@ def _child(path: Path, name: str, cases_dir: Optional[Path], rescan: bool, chain
 AI_AFTER_TRIAGE = False
 #: SHA-256 of the samples the analyst confirmed for an emulated unpack in this run (run_triage.py --emulate-unpack)
 EMULATE_CONFIRMED: set = set()
+#: SHA-256 of packed samples whose stub is analysed in full this run (run_triage.py --analyse-stub: an AI recipe needs it)
+ANALYSE_STUB: set = set()
 
 _AI_FIELDS = ("ai_findings", "model_rationale", "model_evidence")
 _RAISED_FIELDS = ("classification", "subtype", "confidence", "score", "band", "band_label", "family_hints", "headline",
@@ -362,6 +364,10 @@ def _hold_for_unpack(config: Dict[str, Any], copy: Path, pe: Any, unpacked: Dict
         return {}
     if any("pack" not in "{0} {1}".format(hit.rule, hit.family).lower() for hit in rules.hits):
         return {}   # a family rule already matches the packed file: analyse it
+    case = copy.parent
+    learned = (case / "learned").is_dir() and any((case / "learned").iterdir())
+    if learned or (case / "layers" / "recipes.json").is_file():
+        return {}   # a decode recipe (the AI's, or a learned one) recovered the payload: analyse the file with it
     status = str(unpacked.get("status") or "")
     if unpacked.get("method") == "emulated" and status.startswith("skipped"):
         return {"packer": unpacked.get("packer"), "method": "emulated", "status": status}
@@ -682,7 +688,15 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
 
     # packed and not unpacked (no consent for the emulated unpack yet, or a custom crypter that needs mal_unpack): the
     # stub is not analysed (no Ghidra on it); rule hits and statically recovered payloads are still reported
-    hold = _hold_for_unpack(config, copy, pe, unpacked, rules)
+    hold = _hold_for_unpack(config, copy, pe, unpacked, rules) if case.name not in ANALYSE_STUB else {}
+    if hold:
+        try:   # an active learned recipe of this family decodes the payload statically: no unpack needed, analyse it
+            from engine.knowledge import recipes as learned_lib
+
+            if learned_lib.apply(case, copy.read_bytes())[0]:
+                hold = {}
+        except Exception as exc:  # never blocks the verdict
+            timings["learned_recipes_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
     if hold and not early:
         return _packed_pending(config, case, copy, original, hashes, extras, hold, rules, peeled, pe, timings, cases_dir,
                                rescan, chain)

@@ -27,8 +27,15 @@ def main() -> int:
     parser.add_argument("--emulate-unpack", action="store_true",
                         help="the analyst confirms these samples for an emulated unpack of a known packer's stub "
                              "(Speakeasy, stopped at the OEP, behind the isolation gate) [EMULATED]")
+    parser.add_argument("--analyse-stub", action="store_true",
+                        help="analyse a packed sample's stub in full (Ghidra) instead of waiting for its unpack: "
+                             "the AI recipe turn reads that code to write a static decode recipe")
     args = parser.parse_args()
     pipeline.AI_AFTER_TRIAGE = args.ai
+    if args.analyse_stub:
+        from engine.intake.hashing import file_hashes
+
+        pipeline.ANALYSE_STUB.update(file_hashes(Path(item))["sha256"] for item in args.samples if Path(item).is_file())
     if args.emulate_unpack:
         from engine.intake.hashing import file_hashes
 
