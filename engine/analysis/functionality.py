@@ -104,14 +104,73 @@ def describe(overview: Dict[str, Any], pe: Any = None) -> List[str]:
     return lines
 
 
+#: C / C++ runtime, font and framework text: not the program's own messages
+_RUNTIME = re.compile(r"(?i)sans serif|ms shell dlg|courier new|bad (allocation|array|cast|exception)|string too long|"
+                      r"invalid (argument|string position)|vector too long|unknown exception|runtime error|failfast|"
+                      r"stack (around|corrupt)|pure virtual|deque iterator|map/set|program:|copyright|all rights reserved")
+
+
 def text_examples(overview: Dict[str, Any], limit: int = 3) -> List[str]:
     """A few readable strings the author code uses (messages, usage text): what the user of the program sees."""
     seen: List[str] = []
     for function in _author(overview):
         for value in function.get("strings") or ():
             text = str(value.get("value") if isinstance(value, dict) else value).strip()
-            if 8 <= len(text) <= 90 and sum(ch.isalpha() or ch == " " for ch in text) >= 0.8 * len(text) and text not in seen:
+            words = text.split()
+            if (8 <= len(text) <= 90 and len(words) >= 3 and sum(ch.isalpha() or ch in " .,'!?:" for ch in text) >= 0.85 * len(text)
+                    and "%" not in text and any(word.islower() for word in words) and not _RUNTIME.search(text) and text not in seen):
                 seen.append(text)
             if len(seen) >= limit:
                 return seen
     return seen
+
+
+def _groups(overview: Dict[str, Any]) -> Dict[str, List[str]]:
+    """{what it does: [APIs]} for the author code, in GROUPS order."""
+    found: Dict[str, List[str]] = {}
+    for function in _author(overview):
+        for api in function.get("imports_called") or ():
+            label = _group(str(api))
+            name = str(api).split("!")[-1]
+            if label and name not in found.setdefault(label, []):
+                found[label].append(name)
+    order = [label for label, _pattern in GROUPS]
+    return {label: found[label] for label in sorted(found, key=order.index)}
+
+
+def _and(items: Sequence[str]) -> str:
+    items = list(items)
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def paragraph(overview: Dict[str, Any], pe: Any = None, texts: Sequence[str] = ()) -> str:
+    """One paragraph on what the program is and does, for an analyst (the per-API detail is ``describe``)."""
+    get = (lambda key: pe.get(key)) if isinstance(pe, dict) else (lambda key: getattr(pe, key, None))
+    version = dict((str(key), _plain(value)) for key, value in (get("version_info") or ()) if key in _IDENTITY) if pe is not None else {}
+    name = next((version[key] for key in ("FileDescription", "ProductName") if version.get(key)), "")
+    company = version.get("CompanyName", "")
+    groups = _groups(overview)
+    if pe is not None and get("is_dll"):
+        kind = "a DLL exporting {0} function(s)".format(len(list(get("exports") or ())))
+    elif "shows windows and dialogs" in groups:
+        kind = "a windowed program"
+    elif "prints to the console" in groups or "reads its command line" in groups:
+        kind = "a console program"
+    else:
+        kind = "a program"
+    who = (name + (" by " + company if company else "")) if name else "This file"
+    text = "{0} is {1}".format(who, kind)
+    if pe is not None and get("signature_verified") and get("signer"):
+        text += ", signed by " + str(get("signer"))
+    activities = list(groups)
+    if activities:
+        text += ": it " + _and(activities)
+    elif _author(overview):
+        text += ": its own code calls no Windows API of note (computation, string handling and C runtime only)"
+    text += "."
+    if texts:
+        text += " Its messages include {0}.".format(", ".join('"{0}"'.format(item) for item in list(texts)[:2]))
+    key = [apis[0] for apis in groups.values()][:6]
+    if key:
+        text += " Key calls: {0}.".format(", ".join(key))
+    return text

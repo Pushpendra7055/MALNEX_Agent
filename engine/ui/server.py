@@ -233,6 +233,7 @@ class Library:
 ACTIONS = ("triage", "ai", "upx", "emulate", "emuunpack", "dynamic", "retriage", "yara")
 AI_PROVIDERS = ("claude_code", "codex", "gemini_cli", "chatgpt", "gemini", "openai", "claude")
 _LIVE = ("queued", "running")
+_CHAIN = ("ai", "emuunpack", "dynamic")     # one packed-sample chain: unpack, then the AI, or the AI asking for an unpack
 
 
 def _action_command(job: Dict[str, Any]) -> List[str]:
@@ -427,10 +428,12 @@ class Queue:
                 job["step"] = line[:200]
 
     def live_action(self, kind: str, sha: str) -> Optional[Dict[str, Any]]:
-        """The queued or running job of this kind on this case, if there is one."""
+        """The queued or running job of this kind on this case, if there is one. The AI, the emulated unpack and
+        mal_unpack are one chain (an unpack queues the AI after it, the AI queues an unpack): any of them blocks the others."""
+        kinds = _CHAIN if kind in _CHAIN else (kind,)
         with self._lock:
             for job in self.jobs:
-                if job["kind"] == kind and job.get("case") == sha and job["state"] in _LIVE:
+                if job["kind"] in kinds and job.get("case") == sha and job["state"] in _LIVE:
                     return dict(job)
         return None
 
@@ -986,7 +989,11 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int],
                     values["export"] = export
             busy = jobs.live_action(kind, sha)
             if busy is not None:     # one at a time per case and kind: a second click shows the running one
-                self._json({"queued": busy["id"], "already": busy["state"]})
+                self._json({"queued": busy["id"], "already": busy["state"], "busy_kind": busy["kind"]})
+                return
+            asked = [item for item in unpack_plan.approvals(CASES / sha) if item.get("kind") in ("emuunpack", "dynamic")]
+            if kind in _CHAIN and asked:   # the AI already asked to unpack it: the toast answers that, not a new run
+                self._json({"waiting": asked[0]["kind"]})
                 return
             summary = library.get(sha) or {}
             job = jobs.add_action(kind, sha, str(summary.get("name") or sha[:16]), **values)

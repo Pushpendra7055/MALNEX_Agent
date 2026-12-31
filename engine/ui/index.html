@@ -852,7 +852,8 @@ function bindActions(item, pane) {
       button.disabled = true;
       try {
         const reply = await api("/api/action", body);
-        if (reply.already) { toast(`${KIND[kind]} is already ${reply.already} for ${shortName(item.name)} (job #${reply.queued})`); }
+        if (reply.already) { toast(`${KIND[reply.busy_kind] || KIND[kind]} is already ${reply.already} for ${shortName(item.name)} (job #${reply.queued})`); }
+        else if (reply.waiting) { toast(`the AI already asked to ${reply.waiting === "dynamic" ? "run mal_unpack on" : "unpack by emulation"} ${shortName(item.name)}: answer its toast`); }
         else say(`${KIND[kind]} queued for ${shortName(item.name)}`);
         await refresh();
       } catch (error) { say(error.message, true); }
@@ -862,15 +863,26 @@ function bindActions(item, pane) {
 }
 // live view of this case's queued / running actions: state, elapsed time, a bar (turn i/n for AI) and the latest lines
 const LIVE = ["queued", "running"];
+const CHAIN = ["ai", "emuunpack", "dynamic"];
 function renderLive(item) {
   const box = $("livebox");
   if (!box || !item) return;
   const live = state.jobs.filter((job) => job.case === item.sha256 && job.kind !== "triage" && LIVE.includes(job.state));
+  // the AI, the emulated unpack and mal_unpack are one chain on a case: while any of them runs, or the AI waits for
+  // your approval (a toast), none of them can be started again
+  const asked = (state.approvals || []).find((a) => a.sha256 === item.sha256 && (a.kind === "emuunpack" || a.kind === "dynamic"));
   document.querySelectorAll("#pane [data-act]").forEach((button) => {
-    const busy = live.find((job) => job.kind === button.dataset.act);
-    if (!button.dataset.label) button.dataset.label = button.textContent;
-    if (busy) { button.disabled = true; button.textContent = busy.state === "queued" ? "Queued\u2026" : `${button.dataset.label.split(" ")[0] === "Investigate" ? "Investigating" : "Running"}\u2026 ${Math.round(Date.now() / 1000 - busy.started)} s`; }
-    else if (button.textContent !== button.dataset.label) { button.textContent = button.dataset.label; button.disabled = false; }
+    const act = button.dataset.act;
+    const chain = CHAIN.includes(act);
+    const busy = live.find((job) => job.kind === act) || (chain && live.find((job) => CHAIN.includes(job.kind)));
+    if (!button.dataset.label) { button.dataset.label = button.textContent; button.dataset.off = button.disabled ? "1" : ""; }
+    if (busy) {
+      button.disabled = true;
+      const what = busy.kind === act ? (act === "ai" ? "Investigating" : "Running") : `${KIND[busy.kind] || busy.kind}`;
+      button.textContent = busy.state === "queued" ? (busy.kind === act ? "Queued\u2026" : `${what} queued\u2026`)
+        : `${what}\u2026 ${Math.round(Date.now() / 1000 - busy.started)} s`;
+    } else if (chain && asked) { button.disabled = true; button.textContent = "Waiting for your approval (toast)"; }
+    else if (button.textContent !== button.dataset.label) { button.textContent = button.dataset.label; button.disabled = button.dataset.off === "1"; }
   });
   if (!live.length) { box.innerHTML = ""; return; }
   box.innerHTML = live.map((job) => {
@@ -1056,7 +1068,8 @@ async function refresh() {
     const data = await api("/api/state");
     serverCheck(data);
     state.jobs = data.jobs; state.cases = data.cases;
-    showApprovals(data.approvals || []);
+    state.approvals = data.approvals || [];
+    showApprovals(state.approvals);
     if (state.workers !== data.workers || state.suggested !== data.suggested_workers || !$("workers").value) {
       state.workers = data.workers; state.suggested = data.suggested_workers;
       if (document.activeElement !== $("workers")) $("workers").value = data.workers;
@@ -1071,7 +1084,7 @@ async function refresh() {
         detail.actions = sign;
         if (!first) { detail.modified = -1; renderDetail(); }
       }
-      if (detail.tab === "Actions") renderLive(state.cases.find((value) => value.sha256 === state.selected));
+      if (detail.tab === "Actions" || detail.tab === "Summary") renderLive(state.cases.find((value) => value.sha256 === state.selected));
     }
   } catch (error) { $("status").textContent = "disconnected"; $("dot").className = "dot off"; }
 }
