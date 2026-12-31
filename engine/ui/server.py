@@ -9,14 +9,13 @@ from __future__ import annotations
 
 import json
 import os
-import queue
 import re
 import secrets
+import subprocess
 import sys
 import threading
 import time
 import webbrowser
-from concurrent.futures import ThreadPoolExecutor
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -83,6 +82,55 @@ def case_detail(sha: str) -> Dict[str, Any]:
             "yara": rules, "yara_check": check, "iocs": [item for item in iocs if isinstance(item, dict)][:2000]}
 
 
+def _remove_tree(path: Path) -> None:
+    """rmtree that also removes read-only files (the case copy of a sample is read-only)."""
+    import shutil
+    import stat
+
+    def retry(function: Any, target: str, _info: Any) -> None:
+        os.chmod(target, stat.S_IWRITE)
+        function(target)
+
+    shutil.rmtree(path, onerror=retry)
+
+
+def delete_cases(shas: List[str], busy: set) -> Dict[str, Any]:
+    """Delete case folders (verdict, reports, YARA drafts, Ghidra project, copy of the sample), the inbox copy the UI made,
+    and child cases that no remaining case still lists. Cases with a waiting or running job are kept."""
+    wanted = {sha for sha in shas if _SHA.match(sha) and (CASES / sha).is_dir()}
+    kept = sorted(wanted & busy)
+    wanted -= busy
+    parents: Dict[str, set] = {}
+    for folder in (item for item in CASES.iterdir() if item.is_dir() and _SHA.match(item.name)) if CASES.is_dir() else ():
+        for child in _read(folder / "verdict.json").get("children") or []:
+            if isinstance(child, dict) and _SHA.match(str(child.get("sha256") or "")):
+                parents.setdefault(child["sha256"], set()).add(folder.name)
+    grew = True
+    while grew:   # a child goes too when every case that lists it is being deleted
+        grew = False
+        for child, owners in parents.items():
+            if child not in wanted and child not in busy and owners <= wanted and (CASES / child).is_dir():
+                wanted.add(child)
+                grew = True
+    removed, failed = [], []
+    for sha in sorted(wanted):
+        original = Path(str(_read(CASES / sha / "facts.json").get("original_path") or ""))
+        try:
+            _remove_tree(CASES / sha)
+            removed.append(sha)
+        except OSError as exc:
+            failed.append("{0}: {1}".format(sha[:12], exc.strerror or exc))
+            continue
+        try:   # the copy the UI put in inbox\ (never a file elsewhere on the PC)
+            if original.is_file() and INBOX.resolve() in original.resolve().parents:
+                original.unlink()
+                if not any(original.parent.iterdir()):
+                    original.parent.rmdir()
+        except OSError:
+            pass
+    return {"removed": removed, "kept_busy": kept, "failed": failed}
+
+
 class Library:
     """Case summaries, cached by verdict.json time so the history list stays cheap."""
 
@@ -105,78 +153,280 @@ class Library:
             self._cache[sha] = (stamp, value)
         return value
 
+    def forget(self, shas: List[str]) -> None:
+        with self._lock:
+            for sha in shas:
+                self._cache.pop(sha, None)
+
     def recent(self, limit: int = 200) -> List[Dict[str, Any]]:
         if not CASES.is_dir():
             return []
-        folders = [item for item in CASES.iterdir() if item.is_dir() and _SHA.match(item.name) and (item / "verdict.json").is_file()]
-        folders.sort(key=lambda item: (item / "verdict.json").stat().st_mtime, reverse=True)
-        return [value for value in (self.get(item.name) for item in folders[:limit]) if value]
+        stamped = []
+        for item in CASES.iterdir():
+            if not _SHA.match(item.name):
+                continue
+            try:                      # a case being deleted (Clear all) or written right now: skip it this time
+                stamped.append(((item / "verdict.json").stat().st_mtime, item))
+            except OSError:
+                continue
+        stamped.sort(key=lambda pair: pair[0], reverse=True)
+        output = []
+        for _stamp, item in stamped[:limit]:
+            try:
+                value = self.get(item.name)
+            except (OSError, ValueError):
+                value = None
+            if value:
+                output.append(value)
+        return output
+
+
+ACTIONS = ("triage", "ai", "upx", "emulate", "dynamic", "retriage", "yara")
+AI_PROVIDERS = ("claude_code", "codex", "gemini_cli", "chatgpt", "gemini", "openai", "claude")
+_LIVE = ("queued", "running")
+
+
+def _action_command(job: Dict[str, Any]) -> List[str]:
+    """The CLI line of a follow-up action: the same scripts an analyst runs by hand."""
+    python = [sys.executable, "-I"]
+    sha = job["case"]
+    if job["kind"] == "yara":     # the case's verified draft into rules\\user_rules.yar, with every check of yara-save
+        return python + [str(ROOT / "ai_tool.py"), "yara-save", sha, str(CASES / sha / "yara" / job["rule"])]
+    if job["kind"] == "ai":
+        command = python + [str(ROOT / "ai_tool.py"), "investigate", sha, "--request"]
+        return command + (["--provider", job["provider"]] if job.get("provider") else [])
+    command = python + [str(ROOT / "unpack_tool.py"), job["kind"], sha]
+    if job["kind"] in ("emulate", "dynamic"):
+        command += ["--confirm", job["confirm"]]           # typed by the analyst, checked again by the gate
+    if job["kind"] == "dynamic" and job.get("snapshot"):
+        command.append("--snapshot-taken")
+    return command
 
 
 class Queue:
-    """Samples waiting, running and done; one batch runs at a time, ``workers`` samples in parallel."""
+    """One pool for every submission: ``workers`` jobs run at a time, whichever batch they came from.
+
+    A job is a triage of one sample or a follow-up action on a case (AI investigation, UPX, emulation, mal_unpack,
+    re-triage). Queued jobs can be cancelled; a running job is cancelled by ending its whole process tree.
+    """
 
     def __init__(self, workers: int, timeout: float) -> None:
         self.workers = max(1, workers)
+        self.suggested = self.workers
         self.timeout = timeout
         self.jobs: List[Dict[str, Any]] = []
+        self._next = 0
         self._lock = threading.Lock()
-        self._todo: "queue.Queue[List[int]]" = queue.Queue()
+        self._wake = threading.Event()
+        self._procs: Dict[int, Any] = {}
         threading.Thread(target=self._loop, daemon=True, name="malnex-ui-queue").start()
 
-    def add(self, samples: List[Path], rescan: bool) -> int:
+    # --- adding -------------------------------------------------------------
+    def _new(self, **values: Any) -> Dict[str, Any]:
+        job = {"id": self._next, "state": "queued", "added": time.time(), **values}
+        self._next += 1
+        self.jobs.append(job)
+        return job
+
+    def add(self, samples: List[Path], rescan: bool, options: Optional[Dict[str, Any]] = None) -> int:
+        options = options or {}
+        group = "{0}-{1}".format(time.strftime("%Y%m%d-%H%M%S"), secrets.token_hex(2))
         with self._lock:
-            start = len(self.jobs)
             for sample in samples:
-                self.jobs.append({"id": len(self.jobs), "sample": str(sample), "name": sample.name, "state": "queued",
-                                  "rescan": rescan, "added": time.time()})
-            ids = list(range(start, len(self.jobs)))
-        self._todo.put(ids)
-        return len(ids)
+                self._new(kind="triage", sample=str(sample), name=sample.name, rescan=rescan, group=group,
+                          then_ai=bool(options.get("ai")), provider=str(options.get("provider") or ""))
+        self._wake.set()
+        return len(samples)
+
+    def add_action(self, kind: str, sha: str, name: str, **values: Any) -> Dict[str, Any]:
+        with self._lock:
+            job = dict(self._new(kind=kind, case=sha, name=name, **values))
+        self._wake.set()
+        return job
+
+    # --- control ------------------------------------------------------------
+    def set_workers(self, count: int) -> int:
+        with self._lock:
+            self.workers = max(1, min(int(count), max(1, os.cpu_count() or 1)))
+        self._wake.set()
+        return self.workers
+
+    def cancel(self, ids: Optional[List[int]] = None) -> int:
+        """Cancel queued and running jobs (all live jobs when ``ids`` is None)."""
+        kill = []
+        count = 0
+        with self._lock:
+            for job in self.jobs:
+                if job["state"] not in _LIVE or (ids is not None and job["id"] not in ids):
+                    continue
+                count += 1
+                if job["state"] == "queued":
+                    job.update(state="cancelled", finished=time.time())
+                else:
+                    job["cancel"] = True
+                    if job["id"] in self._procs:
+                        kill.append(self._procs[job["id"]])
+        for process in kill:
+            try:
+                batch.kill_tree(process)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        self._wake.set()
+        return count
 
     def snapshot(self) -> List[Dict[str, Any]]:
         with self._lock:
-            return [dict(item) for item in self.jobs]
+            return [{key: value for key, value in item.items() if key != "confirm"} for item in self.jobs]
 
-    def clear_done(self) -> None:
+    def busy_cases(self) -> set:
+        """Cases a waiting or running job works on (a triage's case is its sample's SHA-256, known once it runs)."""
         with self._lock:
-            self.jobs = [item for item in self.jobs if item["state"] in ("queued", "running")]
-            for index, item in enumerate(self.jobs):
-                item["id"] = index
+            return {item["case"] for item in self.jobs if item["state"] in _LIVE and item.get("case")} | \
+                   {Path(item["sample"]).parent.name for item in self.jobs if item["state"] in _LIVE and item.get("sample")}
 
-    def _set(self, job: Dict[str, Any], **values: Any) -> None:
+    def clear_done(self, ids: Optional[List[int]] = None) -> None:
+        """Drop finished jobs from the list (all of them, or only ``ids``); live jobs are kept: cancel those."""
         with self._lock:
-            job.update(values)
+            self.jobs = [item for item in self.jobs if item["state"] in _LIVE or (ids is not None and item["id"] not in ids)]
 
-    def _run(self, job: Dict[str, Any], workers: int) -> Dict[str, Any]:
-        self._set(job, state="running", started=time.time())
-        result = batch.run_one(Path(job["sample"]), self.timeout, ["--rescan"] if job["rescan"] else [], batch.RUNNER, workers)
+    # --- running ------------------------------------------------------------
+    def _started(self, job: Dict[str, Any], process: Any) -> None:
+        with self._lock:
+            self._procs[job["id"]] = process
+            cancelled = job.get("cancel")
+        if cancelled:                       # cancelled between scheduling and start
+            batch.kill_tree(process)
+
+    def _finish(self, job: Dict[str, Any], **values: Any) -> None:
+        with self._lock:
+            self._procs.pop(job["id"], None)
+            if job.get("cancel"):
+                values.update(state="cancelled", error="cancelled by the analyst")
+            job.update(finished=time.time(), **values)
+            if job.get("seconds") is None:
+                job["seconds"] = round(job["finished"] - job.get("started", job["finished"]), 1)
+        self._wake.set()
+
+    def _run(self, job: Dict[str, Any]) -> None:
+        try:
+            if job["kind"] == "triage":
+                self._triage(job)
+            else:
+                self._action(job)
+        except Exception as exc:   # one job never stops the queue
+            self._finish(job, state="error", error="{0}: {1}".format(type(exc).__name__, exc))
+
+    def _triage(self, job: Dict[str, Any]) -> None:
+        result = batch.run_one(Path(job["sample"]), self.timeout, ["--rescan"] if job["rescan"] else [], batch.RUNNER,
+                               job.get("share", self.workers), lambda process: self._started(job, process))
+        if job.get("share", 1) > 1 and batch._out_of_memory(result) and not job.get("cancel"):
+            with self._lock:   # out of memory beside other Ghidra exports: once more, alone
+                self._procs.pop(job["id"], None)
+                job.update(state="queued", alone=True, note="retried alone (out of memory beside other workers)")
+            self._wake.set()
+            return
         case = Path(result["case"]).name if result.get("case") else ""
-        self._set(job, state="error" if result.get("error") else "done", result=result, case=case,
-                  seconds=result.get("seconds"))
-        return result
+        self._finish(job, state="error" if result.get("error") else "done", result=result, case=case,
+                     seconds=result.get("seconds"), error=result.get("error", ""))
+        if job.get("then_ai") and case and not job.get("cancel") and not result.get("error"):
+            self.add_action("ai", case, job["name"], provider=job.get("provider", ""), group=job.get("group"))
+        self._summary(job.get("group"))
+
+    def _action(self, job: Dict[str, Any]) -> None:
+        try:
+            done = batch.run_tree(_action_command(job), self.timeout, None, lambda process: self._started(job, process))
+        except subprocess.TimeoutExpired:
+            self._finish(job, state="error", error="timed out after {0:g} s".format(self.timeout))
+            return
+        output = (done.stdout or "").strip() or (done.stderr or "").strip()
+        failed = done.returncode not in (0,)
+        if job["kind"] == "yara" and not job.get("cancel"):   # keep the case's record in step with user_rules.yar
+            record = CASES / job["case"] / "yara" / "yara.json"
+            data = _read(record)
+            try:
+                reply = json.loads(output) if output.startswith("{") else {}
+            except ValueError:
+                reply = {}
+            data.update(saved_to_user_rules=not failed, save_message=str(reply.get("message") or output[-300:]),
+                        save_checks=reply.get("checks") or [])
+            try:
+                record.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
+        self._finish(job, state="error" if failed else "done", output=output[-6000:],
+                     error="exit {0}".format(done.returncode) if failed else "")
+
+    def _summary(self, group: Optional[str]) -> None:
+        if not group:
+            return
+        with self._lock:
+            mine = [item for item in self.jobs if item.get("group") == group and item["kind"] == "triage"]
+            if any(item["state"] in _LIVE for item in mine):
+                return
+            results = [item["result"] for item in mine if item.get("result")]
+        if results:
+            try:
+                batch.write_summary(results, REPORTS)
+            except OSError:
+                pass
 
     def _loop(self) -> None:
         while True:
-            ids = self._todo.get()
+            self._wake.wait(1.0)
+            self._wake.clear()
             with self._lock:
-                todo = [self.jobs[index] for index in ids if index < len(self.jobs)]
-            results = []
-            retry = []
-            with ThreadPoolExecutor(max_workers=self.workers) as pool:
-                for job, result in zip(todo, pool.map(lambda item: self._run(item, self.workers), todo)):
-                    if self.workers > 1 and batch._out_of_memory(result):
-                        retry.append(job)
-                    else:
-                        results.append(result)
-            for job in retry:    # out of memory beside other Ghidra exports: once more, alone
-                self._set(job, state="queued", note="retried alone (out of memory beside other workers)")
-                results.append(self._run(job, 1))
-            if results:
-                try:
-                    batch.write_summary(results, REPORTS)
-                except OSError:
-                    pass
+                running = [item for item in self.jobs if item["state"] == "running"]
+                queued = [item for item in self.jobs if item["state"] == "queued"]
+                start = []
+                if not any(item.get("alone") for item in running):
+                    for job in queued:
+                        if len(running) + len(start) >= self.workers:
+                            break
+                        if job.get("alone"):
+                            if running or start:
+                                break          # wait until it can run on its own
+                            start.append(job)
+                            break
+                        start.append(job)
+                for job in start:
+                    job.update(state="running", started=time.time(), cancel=False,
+                               share=1 if job.get("alone") else self.workers)
+            for job in start:
+                threading.Thread(target=self._run, args=(job,), daemon=True, name="malnex-ui-job-{0}".format(job["id"])).start()
+
+
+class Gates:
+    """What the options panel may offer: ai.enabled and the emulation / dynamic gate of this host (cached a minute)."""
+
+    def __init__(self) -> None:
+        self._value: Optional[Dict[str, Any]] = None
+        self._stamp = 0.0
+        self._lock = threading.Lock()
+
+    def get(self) -> Dict[str, Any]:
+        with self._lock:
+            if self._value is not None and time.time() - self._stamp < 60:
+                return self._value
+        from engine.config import load_config
+        from engine.unpack import gate
+
+        config = load_config()
+        ai = config.get("ai") if isinstance(config.get("ai"), dict) else {}
+        try:
+            facts = gate.host_facts()
+            host = {name: [reason for reason in gate.evaluate(config, facts, "0" * 64, "0" * 64, dynamic,
+                                                              True).reasons]
+                    for name, dynamic in (("emulation", False), ("dynamic", True))}
+        except Exception as exc:
+            host = {name: ["gate error: " + type(exc).__name__] for name in ("emulation", "dynamic")}
+        value = {"ai": {"enabled": ai.get("enabled") is True, "provider": str(ai.get("provider") or ""),
+                        "providers": list(AI_PROVIDERS)},
+                 # host requirements only: the sample's SHA-256 and the snapshot are confirmed per job
+                 "emulation": {"ready": not host["emulation"], "missing": host["emulation"]},
+                 "dynamic": {"ready": not host["dynamic"], "missing": host["dynamic"]}}
+        with self._lock:
+            self._value, self._stamp = value, time.time()
+        return value
 
 
 def _page(token: str) -> bytes:
@@ -184,7 +434,9 @@ def _page(token: str) -> bytes:
     return text.replace("{{VERSION}}", __version__).replace("{{TOKEN}}", token).encode("utf-8")
 
 
-def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int]):
+def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int], gates: Optional[Gates] = None):
+    gates = gates or Gates()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "malnex-ui"
         sys_version = ""
@@ -244,8 +496,11 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int])
             elif path == "/logo.svg":
                 self._send(200, (HERE / "logo.svg").read_bytes(), "image/svg+xml", {"Cache-Control": "max-age=86400"})
             elif path == "/api/state":
-                self._json({"version": __version__, "workers": jobs.workers, "jobs": jobs.snapshot(),
+                self._json({"version": __version__, "workers": jobs.workers, "suggested_workers": jobs.suggested,
+                            "max_workers": max(1, os.cpu_count() or 1), "jobs": jobs.snapshot(),
                             "cases": library.recent(int((query.get("limit") or ["200"])[0]))})
+            elif path == "/api/gates":
+                self._json(gates.get())
             elif path == "/api/case":
                 sha = (query.get("sha256") or [""])[0]
                 if _SHA.match(sha) and (CASES / sha).is_dir():
@@ -297,10 +552,37 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int])
                 missing = [line for line in lines if not Path(line).exists()]
                 samples = [item for item in batch.collect([line for line in lines if line not in missing],
                                                           bool(body.get("recursive"))) if item.is_file()]
-                added = jobs.add(samples, bool(body.get("rescan"))) if samples else 0
+                options = {"ai": bool(body.get("ai")), "provider": str(body.get("provider") or "")}
+                if options["provider"] and options["provider"] not in AI_PROVIDERS:
+                    self._json({"error": "unknown AI provider"}, 400)
+                    return
+                added = jobs.add(samples, bool(body.get("rescan")), options) if samples else 0
                 self._json({"added": added, "missing": missing})
+            elif path == "/api/cancel":
+                ids = body.get("ids")
+                ids = None if body.get("all") else [int(item) for item in ids or [] if isinstance(item, int)]
+                self._json({"cancelled": jobs.cancel(ids)})
+            elif path == "/api/workers":
+                try:
+                    self._json({"workers": jobs.set_workers(int(body.get("workers")))})
+                except (TypeError, ValueError):
+                    self._json({"error": "workers must be a number"}, 400)
+            elif path == "/api/delete":
+                if body.get("all"):
+                    if any(item["state"] in _LIVE for item in jobs.snapshot()):
+                        self._json({"error": "cancel or wait for the queue first: jobs are still running"}, 409)
+                        return
+                    shas = [item.name for item in CASES.iterdir() if item.is_dir() and _SHA.match(item.name)] if CASES.is_dir() else []
+                else:
+                    shas = [str(item).lower() for item in body.get("sha256s") or [] if isinstance(item, str)]
+                result = delete_cases(shas, jobs.busy_cases())
+                library.forget(result["removed"])
+                self._json(result)
+            elif path == "/api/action":
+                self._action(body)
             elif path == "/api/clear":
-                jobs.clear_done()
+                ids = body.get("ids")
+                jobs.clear_done([int(item) for item in ids if str(item).isdigit()] if isinstance(ids, list) else None)
                 self._json({"ok": True})
             elif path == "/api/open":
                 sha = str(body.get("sha256") or "")
@@ -318,6 +600,37 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int])
                 self._json({"ok": done.returncode == 0, "output": (done.stdout or done.stderr)[-2000:]})
             else:
                 self._send(404, b'{"error": "not found"}')
+
+        def _action(self, body: Dict[str, Any]) -> None:
+            kind, sha = str(body.get("kind") or ""), str(body.get("sha256") or "").lower()
+            if kind not in ACTIONS[1:] or not (_SHA.match(sha) and (CASES / sha).is_dir()):
+                self._json({"error": "unknown action or case"}, 400)
+                return
+            values: Dict[str, Any] = {}
+            if kind == "yara":
+                rule = str(_read(CASES / sha / "yara" / "yara.json").get("file") or "")
+                if not rule or not (CASES / sha / "yara" / rule).is_file():
+                    self._json({"error": "this case has no verified draft rule"}, 400)
+                    return
+                values["rule"] = rule
+            if kind == "ai":
+                provider = str(body.get("provider") or "")
+                if provider and provider not in AI_PROVIDERS:
+                    self._json({"error": "unknown AI provider"}, 400)
+                    return
+                values["provider"] = provider
+            if kind in ("emulate", "dynamic"):
+                confirm = str(body.get("confirm") or "").strip().lower()
+                if confirm != sha:   # the analyst confirms this very sample (the gate checks it again)
+                    self._json({"error": "type or paste the sample's full SHA-256 to confirm"}, 400)
+                    return
+                if kind == "dynamic" and body.get("snapshot") is not True:
+                    self._json({"error": "confirm that a revertible VM snapshot was taken"}, 400)
+                    return
+                values.update(confirm=confirm, snapshot=kind == "dynamic")
+            summary = library.get(sha) or {}
+            job = jobs.add_action(kind, sha, str(summary.get("name") or sha[:16]), **values)
+            self._json({"queued": job["id"]})
 
         def _upload(self, query: Dict[str, List[str]], length: int) -> None:
             if length <= 0 or length > MAX_UPLOAD:
@@ -344,8 +657,8 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int])
                 target.unlink(missing_ok=True)
                 self._send(400, b'{"error": "upload interrupted"}')
                 return
-            added = jobs.add([target], (query.get("rescan") or ["0"])[0] == "1")
-            self._json({"added": added, "saved": str(target)})
+            # saved only: the sample is queued when the analyst presses Start triage (POST /api/triage)
+            self._json({"saved": str(target)})
 
     return Handler
 
@@ -354,7 +667,7 @@ def serve(port: int = 0, workers: Optional[int] = None, timeout: float = batch.D
     token = secrets.token_urlsafe(24)
     port_box = [0]
     jobs = Queue(workers or batch.default_workers(), timeout)
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(token, jobs, Library(), port_box))
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(token, jobs, Library(), port_box, Gates()))
     server.daemon_threads = True
     port_box[0] = server.server_address[1]
     url = "http://127.0.0.1:{0}/?t={1}".format(port_box[0], token)

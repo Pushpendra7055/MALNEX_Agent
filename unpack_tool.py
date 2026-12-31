@@ -41,7 +41,7 @@ def _read(path: Path) -> dict:
 
 def retriage(case: Path) -> dict:
     """run_triage.py on the case's own copy: the pipeline plans unpacked images as child cases."""
-    done = subprocess.run([sys.executable, "-I", str(ROOT / "run_triage.py"), str(case / "sample.bin")],
+    done = subprocess.run([sys.executable, "-I", str(ROOT / "run_triage.py"), str(case / "sample.bin"), "--fresh"],
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
     verdict = _read(case / "verdict.json")
     children = [{key: item.get(key) for key in ("sha256", "how", "via", "classification", "subtype", "confidence")}

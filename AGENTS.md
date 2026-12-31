@@ -62,8 +62,13 @@ Read `design.md` before changing the pipeline. It is the source of truth for lay
 - .NET deobfuscator: de4dot-cex (`runtime\de4dot`, from setup.bat) runs on obfuscated assemblies (ConfuserEx and others)
   before ILSpy. Static only: setup never unpacks its AssemblyServer helpers and strings are decrypted with `--strtyp emulate`.
   Never add the helpers or the `delegate` mode outside the emulation/dynamic gate.
+- Strings: `malnex strings <file|case> [--grep RE] [--section .rdata] [--kind ascii|wide]` (ASCII + UTF-16LE with file
+  offset and section, from the file's bytes). Never use an external `strings` program (Sysinternals strings.exe prints its
+  own usage text when it rejects an option, and that text was once reported as sample content). Cite the offset.
 - Browser UI for analysts (no agent): `malnex ui` / `MALNEX-UI.bat` (127.0.0.1, token link, same `cases\` as the CLI).
-- CLIs: `malnex triage|batch|yara|recipe|unpack|fingerprint|ai`, or the scripts directly with `.venv\Scripts\python.exe -I`:
-  `run_triage.py`, `run_batch.py` (folders), `yara_tool.py`, `recipe_tool.py`, `unpack_tool.py` (UPX statically; mal_unpack behind the gate), `fingerprint_tool.py`, `ai_tool.py`.
+- CLIs: `malnex triage|batch|yara|recipe|unpack|fingerprint|strings|ai`, or the scripts directly with `.venv\Scripts\python.exe -I`:
+  `run_triage.py`, `run_batch.py` (folders), `yara_tool.py`, `recipe_tool.py`, `unpack_tool.py` (UPX statically; mal_unpack behind the gate), `fingerprint_tool.py`, `strings_tool.py`, `ai_tool.py`.
+- A case analysed with the same engine code, rule files, disabled.txt and knowledge\ entries is reused as it is
+  (`verdict.json` `inputs`); after an unpack, or to redo it on purpose, use `run_triage.py --fresh` (`--rescan` redoes Ghidra).
 - Check after a change: `malnex doctor --self-test`, then re-triage known cases and compare `final`. The test suites were removed on
   2026-12-25 at the owner's request.

@@ -17,12 +17,13 @@ Nothing is written anywhere; no sample code runs.
 from __future__ import annotations
 
 import bisect
+import itertools
 import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 import capstone
 from capstone import x86 as cs_x86
@@ -90,6 +91,19 @@ class Operand:
     kind: int
     value: int
     text: str
+
+
+#: Decoded Capstone instructions kept at once, and memoised operand lists / disassembly lines (both small).
+INSN_CACHE_MAX = 60000
+TEXT_CACHE_MAX = 400000
+
+
+def _bounded_put(cache: Dict[int, Any], key: int, value: Any, limit: int) -> None:
+    """Insert, dropping the oldest entries (dicts keep insertion order) once ``limit`` is reached."""
+    if len(cache) >= limit:
+        for old in list(itertools.islice(cache, max(1, limit // 10))):
+            del cache[old]
+    cache[key] = value
 
 
 class GhidraDb:
@@ -178,7 +192,11 @@ class GhidraDb:
 
         self._md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64 if self.bits == 64 else capstone.CS_MODE_32)
         self._md.detail = True
+        # Bounded: a Capstone instruction with operand detail is a few KB; caching every one of a 2M-instruction program
+        # made the process page (local verdict 300 s -> 3300 s). Operands and text are memoised separately (small).
         self._insn_cache: Dict[int, Optional[object]] = {}
+        self._ops_cache: Dict[int, List[Operand]] = {}
+        self._text_cache: Dict[int, str] = {}
 
     # -- bytes -------------------------------------------------------------
     def get_bytes(self, ea: int, size: int) -> Optional[bytes]:
@@ -247,7 +265,7 @@ class GhidraDb:
             return self._insn_cache[ea]
         code = self.get_bytes(ea, 16) or b""
         decoded = next(self._md.disasm(code, ea, 1), None) if code else None
-        self._insn_cache[ea] = decoded
+        _bounded_put(self._insn_cache, ea, decoded, INSN_CACHE_MAX)
         return decoded
 
     def _label(self, target: int, size: int = 0) -> str:
@@ -261,6 +279,14 @@ class GhidraDb:
         return "{0}_{1:X}".format(_SIZE_NAMES.get(size, "unk") if size in (1, 2, 4, 8) else "unk", target)
 
     def operands(self, ea: int) -> List[Operand]:
+        cached = self._ops_cache.get(ea)
+        if cached is not None:
+            return cached
+        output = self._operands(ea)
+        _bounded_put(self._ops_cache, ea, output, TEXT_CACHE_MAX)
+        return output
+
+    def _operands(self, ea: int) -> List[Operand]:
         decoded = self.insn(ea)
         if decoded is None:
             return []
@@ -317,6 +343,14 @@ class GhidraDb:
         return Operand(kind, value, "{0}{1}[{2}]".format(ptr, seg, inner))
 
     def disasm(self, ea: int) -> str:
+        cached = self._text_cache.get(ea)
+        if cached is not None:
+            return cached
+        text = self._disasm(ea)
+        _bounded_put(self._text_cache, ea, text, TEXT_CACHE_MAX)
+        return text
+
+    def _disasm(self, ea: int) -> str:
         decoded = self.insn(ea)
         if decoded is None:
             return ""

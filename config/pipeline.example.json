@@ -68,6 +68,8 @@
   },
   "yara": {
     "auto_build": true,
+    "auto_save": true,
+    "auto_save_note": "a verified MALWARE draft with no weakness is appended to rules\\user_rules.yar (same checks as ai_tool.py yara-save)",
     "wildcard_level": "balanced",
     "clean_corpus": ["%SystemRoot%\\System32", "%SystemRoot%\\SysWOW64", "%ProgramFiles%"]
   }

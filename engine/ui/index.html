@@ -88,7 +88,7 @@
   [data-theme="light"] .theme .moon { opacity: 0; transform: rotate(90deg) scale(.5); }
 
   /* ---------- layout ---------- */
-  main { display: grid; grid-template-columns: 390px 1fr; gap: 20px; padding: 20px 26px 30px; }
+  main { display: grid; grid-template-columns: 390px minmax(0, 1fr); gap: 20px; padding: 20px 26px 30px; }
   section { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px;
             box-shadow: var(--shadow); backdrop-filter: blur(6px); animation: rise .45s ease both; }
   section::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 2px; border-radius: 14px 14px 0 0;
@@ -204,6 +204,77 @@
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
   ::-webkit-scrollbar-thumb:hover { background-color: var(--faint); }
+  /* staged files, options, queue controls */
+  .staged { list-style: none; margin: 10px 0 0; padding: 0; max-height: 150px; overflow: auto; }
+  .staged:empty { display: none; }
+  .staged li { display: flex; align-items: center; gap: 8px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 8px; margin-top: 5px;
+               background: var(--bg2); font: 12px var(--mono); animation: rise .25s ease both; }
+  .staged li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .staged li em { color: var(--faint); font-style: normal; }
+  /* dialogs and toasts: in-page, animated (no native confirm/alert boxes) */
+  .modal { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 20px;
+           background: rgba(3, 6, 15, .55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+           opacity: 0; pointer-events: none; transition: opacity .22s ease; }
+  .modal.show { opacity: 1; pointer-events: auto; }
+  .dialog { position: relative; width: min(460px, 100%); background: var(--panel-solid); border: 1px solid var(--line2);
+            border-radius: 16px; padding: 20px 22px 18px; box-shadow: 0 24px 60px rgba(0, 0, 0, .45), 0 0 0 1px color-mix(in srgb, var(--cyan) 10%, transparent);
+            transform: translateY(14px) scale(.96); opacity: 0; transition: transform .28s cubic-bezier(.2, .9, .3, 1.2), opacity .22s ease; overflow: hidden; }
+  .modal.show .dialog { transform: none; opacity: 1; }
+  .dialog::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px;
+                    background: linear-gradient(90deg, var(--cyan), var(--violet)); }
+  .dialog.danger::before { background: linear-gradient(90deg, var(--rose), var(--violet)); }
+  .dialog .dico { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; margin-bottom: 12px;
+                  color: var(--cyan); background: color-mix(in srgb, var(--cyan) 13%, transparent); border: 1px solid color-mix(in srgb, var(--cyan) 35%, transparent); }
+  .dialog.danger .dico { color: var(--rose2); background: color-mix(in srgb, var(--rose) 13%, transparent); border-color: color-mix(in srgb, var(--rose) 40%, transparent); }
+  .dialog h3 { margin: 0 0 6px; font-size: 16px; }
+  .dialog p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+  .dialog .dlist { margin: 10px 0 0; padding: 8px 10px; max-height: 120px; overflow: auto; border-radius: 9px; background: var(--bg2);
+                   border: 1px solid var(--line); font: 12px/1.6 var(--mono); color: var(--text); }
+  .dialog .dbtns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+  .dialog .dbtns button { padding: 8px 16px; }
+  .dialog.danger .dbtns .ok { background: linear-gradient(135deg, #e11d48, #8b5cf6); }
+  .toasts { position: fixed; right: 22px; bottom: 22px; z-index: 60; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
+  .toast { pointer-events: auto; max-width: 380px; padding: 11px 14px 11px 16px; border-radius: 12px; font-size: 13px; color: var(--text);
+           background: var(--panel-solid); border: 1px solid var(--line2); box-shadow: 0 14px 34px rgba(0, 0, 0, .35);
+           border-left: 3px solid var(--cyan); transform: translateX(24px); opacity: 0; transition: transform .3s cubic-bezier(.2, .9, .3, 1.2), opacity .25s ease; }
+  .toast.err { border-left-color: var(--rose); }
+  .toast.show { transform: none; opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .modal, .dialog, .toast { transition: none; } }
+  /* the button column stays in view however wide a long sample name makes the table */
+  th.pin, td.pin { position: sticky; right: 0; width: 1%; white-space: nowrap; text-align: right; background: var(--panel-solid); z-index: 1; }
+  thead th.pin { z-index: 2; }
+  table.jobs { table-layout: fixed; }
+  table.jobs td.name { max-width: none; }
+  table.jobs td.mono { white-space: nowrap; }
+  .x { background: transparent; color: var(--faint); border: 1px solid var(--line2); padding: 1px 8px; border-radius: 6px; font-weight: 700; font-size: 12px; }
+  .x:hover:not(:disabled) { color: var(--error); border-color: var(--error); box-shadow: 0 0 10px color-mix(in srgb, var(--error) 35%, transparent); transform: none; }
+  .opts { margin-top: 14px; border: 1px solid var(--line); border-radius: 11px; padding: 10px 12px; background: var(--panel2); }
+  .opt { display: flex; align-items: center; gap: 9px; padding: 7px 0; border-top: 1px dashed color-mix(in srgb, var(--line) 80%, transparent); }
+  .opt:first-of-type { border-top: 0; }
+  .opt .t { flex: 1; min-width: 0; }
+  .opt .t b { display: block; font-size: 13px; }
+  .opt .t small { display: block; color: var(--faint); font: 11px/1.45 var(--mono); margin-top: 2px; }
+  .opt.off .t b { color: var(--faint); }
+  .tag { font: 700 10px var(--mono); padding: 1px 7px; border-radius: 5px; letter-spacing: .6px; border: 1px solid; white-space: nowrap; }
+  .tag.on { color: var(--clean); border-color: color-mix(in srgb, var(--clean) 45%, transparent); }
+  .tag.lock { color: var(--pup); border-color: color-mix(in srgb, var(--pup) 45%, transparent); }
+  select, input[type=number], input[type=text] { background: var(--bg2); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; font: 12px var(--mono); }
+  input[type=number] { width: 64px; }
+  input[type=text] { width: 100%; }
+  select:focus, input[type=number]:focus, input[type=text]:focus { outline: none; border-color: var(--cyan); }
+  .slots { display: flex; gap: 4px; }
+  .slots i { width: 10px; height: 10px; border-radius: 3px; background: var(--line); transition: background .3s, box-shadow .3s; }
+  .slots i.on { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); animation: pulse .9s infinite alternate; }
+  .badge.cancelled { --b: var(--faint); color: var(--b); background: color-mix(in srgb, var(--b) 13%, transparent); border-color: color-mix(in srgb, var(--b) 38%, transparent); }
+  .kind { font: 700 10px var(--mono); color: var(--violet); margin-right: 5px; letter-spacing: .5px; }
+  .actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+  .act { border: 1px solid var(--line); border-radius: 11px; padding: 12px 14px; background: var(--panel2); display: flex; flex-direction: column; gap: 8px; }
+  .act h4 { margin: 0; font-size: 13.5px; display: flex; align-items: center; gap: 8px; }
+  .act p { margin: 0; color: var(--muted); font-size: 12.5px; }
+  .act .miss { color: var(--pup); font: 11px/1.45 var(--mono); }
+  .act button { align-self: flex-start; padding: 7px 14px; }
+  .act.danger { border-color: color-mix(in srgb, var(--rose) 40%, var(--line)); }
+  .act.danger button { background: linear-gradient(135deg, #e11d48, #8b5cf6); }
   footer { padding: 0 26px 20px; font: 11px var(--mono); color: var(--faint); }
   @media (max-width: 1100px) { main { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(3, 1fr); } }
 </style>
@@ -235,27 +306,37 @@
         <b>Drop samples here</b><br>or click to choose &middot; several at once
       </div>
       <input type="file" id="picker" multiple hidden>
-      <div class="hint">copied to inbox\ first &middot; read only, never run</div>
+      <ul class="staged" id="staged"></ul>
+      <div class="hint" id="stagedhint">nothing starts until you press Start triage &middot; files are copied to inbox\ and read, never run</div>
       <h2 style="margin-top:18px">Or paths on this PC</h2>
       <textarea id="paths" spellcheck="false" placeholder="C:\samples\file.exe&#10;C:\samples\folder&#10;(one file or folder per line)"></textarea>
       <div class="row">
         <label><input type="checkbox" id="recursive"> sub-folders</label>
         <label><input type="checkbox" id="rescan"> re-run Ghidra</label>
       </div>
+      <div class="opts">
+        <div class="opt" title="UPX, carving of embedded files, decode recipes and de4dot run inside every triage"><span class="tag on">AUTO</span><div class="t"><b>Static unpack &amp; deobfuscation</b></div></div>
+        <div class="opt" id="optai"><input type="checkbox" id="ai"><div class="t"><b>AI investigation</b></div><select id="provider" title="AI provider"></select></div>
+        <div class="opt" title="Emulation and mal_unpack: per case, Actions tab (needs the sample's SHA-256 as confirmation)"><span class="tag lock" id="dyntag">GATED</span><div class="t"><b>Dynamic unpacking</b></div><span class="mono">case &rsaquo; Actions</span></div>
+        <div class="opt" id="workhint"><span class="tag on">PAR</span><div class="t"><b>Parallel samples</b></div><input type="number" id="workers" min="1" step="1" title="samples triaged at the same time"></div>
+      </div>
       <div class="row"><button id="go" type="button">Start triage</button></div>
       <div class="msg" id="msg"></div>
     </section>
     <section>
-      <div class="head"><h2>Queue</h2><span class="grow"></span><button class="ghost" id="clear" type="button">Clear finished</button></div>
-      <div class="tablewrap" style="max-height:38vh"><table><thead><tr><th>Sample</th><th>State</th><th>Time</th></tr></thead><tbody id="jobs"></tbody></table></div>
+      <div class="head"><h2>Queue</h2><span class="slots" id="slots" title="worker slots"></span><span class="grow"></span>
+        <button class="ghost" id="cancelall" type="button" title="cancel every waiting and running job">Cancel all</button>
+        <button class="ghost" id="clear" type="button">Clear finished</button></div>
+      <div class="tablewrap" style="max-height:38vh"><table class="jobs"><colgroup><col><col style="width:96px"><col style="width:62px"><col style="width:78px"></colgroup><thead><tr><th>Sample</th><th>State</th><th>Time</th><th class="pin"></th></tr></thead><tbody id="jobs"></tbody></table></div>
     </section>
   </div>
   <section>
-    <div class="head"><h2>Cases</h2><span class="grow"></span><input type="search" id="filter" placeholder="name / hash / type / family" spellcheck="false"></div>
+    <div class="head"><h2>Cases</h2><span class="grow"></span><input type="search" id="filter" placeholder="name / hash / type / family" spellcheck="false">
+      <button class="ghost" id="clearcases" type="button" title="delete every case folder: verdicts, reports, YARA drafts, copies">Clear all</button></div>
     <div class="stats" id="stats"></div>
     <div class="tablewrap" id="casewrap">
       <table>
-        <thead><tr><th>Sample</th><th>Verdict</th><th>Type</th><th>Confidence</th><th>Review</th><th>SHA-256</th></tr></thead>
+        <thead><tr><th>Sample</th><th>Verdict</th><th>Type</th><th>Confidence</th><th>Review</th><th>SHA-256</th><th class="pin"></th></tr></thead>
         <tbody id="cases"></tbody>
       </table>
     </div>
@@ -266,8 +347,10 @@
 <script>
 "use strict";
 const token = "{{TOKEN}}";
+const link = new URLSearchParams(location.search);          // optional deep link: ?case=<sha256>&tab=<name>
 if (location.search) history.replaceState(null, "", "/");   // keep the token out of the address bar (the cookie carries it)
-const state = { cases: [], jobs: [], selected: "", verdict: "", seen: new Set(), first: true };
+const state = { cases: [], jobs: [], selected: "", verdict: "", seen: new Set(), first: true, staged: [], gates: null, workers: 1, suggested: 1 };
+const KIND = { triage: "", yara: "YARA", ai: "AI", upx: "UPX", emulate: "EMULATED", dynamic: "DYNAMIC", retriage: "RE-TRIAGE" };
 const $ = (id) => document.getElementById(id);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const VERDICTS = ["MALWARE", "PUP", "INCONCLUSIVE", "CLEAN"];
@@ -284,24 +367,79 @@ async function api(path, body, raw) {
   if (!response.ok) throw new Error(data.error || response.statusText);
   return data;
 }
-function say(text, error) { const m = $("msg"); m.textContent = text; m.className = "msg" + (error ? " err" : ""); }
+function say(text, error) { const m = $("msg"); m.textContent = text; m.className = "msg" + (error ? " err" : "");
+  if (!String(text).endsWith("\u2026")) toast(text, error); }   // progress lines ("copying ...") stay in the status line
+function toast(text, error) {
+  if (!text) return;
+  let box = document.querySelector(".toasts");
+  if (!box) { box = document.createElement("div"); box.className = "toasts"; document.body.appendChild(box); }
+  const item = document.createElement("div");
+  item.className = "toast" + (error ? " err" : ""); item.textContent = text;
+  box.appendChild(item);
+  requestAnimationFrame(() => requestAnimationFrame(() => item.classList.add("show")));
+  const close = () => { item.classList.remove("show"); setTimeout(() => item.remove(), 320); };
+  item.onclick = close; setTimeout(close, error ? 7000 : 4200);
+}
+// in-page confirmation: resolves true / false. options: { title, text, items, ok, cancel, danger }
+function ask(options) {
+  return new Promise((resolve) => {
+    const shade = document.createElement("div");
+    shade.className = "modal";
+    const icon = options.danger
+      ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>'
+      : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>';
+    const list = (options.items || []).length ? `<div class="dlist">${options.items.map(esc).join("<br>")}</div>` : "";
+    shade.innerHTML = `<div class="dialog${options.danger ? " danger" : ""}" role="alertdialog" aria-modal="true">
+      <div class="dico">${icon}</div><h3>${esc(options.title || "Are you sure?")}</h3><p>${esc(options.text || "")}</p>${list}
+      <div class="dbtns"><button class="ghost no" type="button">${esc(options.cancel || "Keep")}</button><button class="ok" type="button">${esc(options.ok || "OK")}</button></div></div>`;
+    document.body.appendChild(shade);
+    const done = (value) => {
+      document.removeEventListener("keydown", keys, true);
+      shade.classList.remove("show"); setTimeout(() => shade.remove(), 260); resolve(value);
+    };
+    const keys = (event) => {
+      if (event.key === "Escape") { event.preventDefault(); done(false); }
+      else if (event.key === "Enter") { event.preventDefault(); done(true); }
+    };
+    document.addEventListener("keydown", keys, true);
+    shade.addEventListener("click", (event) => { if (event.target === shade) done(false); });
+    shade.querySelector(".no").onclick = () => done(false);
+    shade.querySelector(".ok").onclick = () => done(true);
+    requestAnimationFrame(() => requestAnimationFrame(() => { shade.classList.add("show"); shade.querySelector(".no").focus(); }));
+  });
+}
 function badge(final) { const key = final || "ERROR"; return `<span class="badge ${esc(key)}">${esc(key)}</span>`; }
 function conf(value) { return value == null ? "" : `<span class="conf"><i><b style="width:${Math.max(0, Math.min(100, +value))}%"></b></i>${esc(value)}%</span>`; }
 
 function renderJobs() {
+  const live = (job) => job.state === "queued" || job.state === "running";
   const rows = state.jobs.slice().reverse().map((job) => {
     const result = job.result || {};
-    const label = job.state === "done" ? badge(result.final) : job.state === "error" ? badge("ERROR") : `<span class="badge ${esc(job.state)}">${esc(job.state)}</span>`;
+    const cached = job.state === "done" && result.reused ? ` <span class="kind" title="nothing changed since the last analysis (engine, rules, learned data): shown from it. Tick re-run Ghidra or use Re-triage to analyse again">cached</span>` : "";
+    const label = job.state === "done" ? (job.kind === "triage" ? badge(result.final) + cached : `<span class="badge CLEAN">DONE</span>`)
+      : job.state === "error" ? badge("ERROR") : `<span class="badge ${esc(job.state)}">${esc(job.state)}</span>`;
     const time = job.seconds ? `${Math.round(job.seconds)} s` : job.state === "running" ? `${Math.round(Date.now() / 1000 - job.started)} s` : "";
-    const title = result.error ? ` title="${esc(result.error)}"` : "";
+    const why = job.error || result.error || job.note || "";
+    const title = why ? ` title="${esc(why)}"` : "";
     const bar = job.state === "running" ? `<div class="bar"></div>` : "";
-    return `<tr class="${job.case ? "click" : ""}" data-sha="${esc(job.case || "")}"${title}><td class="name">${esc(job.name)}${bar}</td><td>${label}</td><td class="mono">${time}</td></tr>`;
+    const kind = KIND[job.kind] ? `<span class="kind">${KIND[job.kind]}</span>` : "";
+    const cancel = live(job) ? `<button class="x" data-cancel="${job.id}" type="button" title="${job.state === "running" ? "stop it (ends the whole process tree)" : "take it out of the queue"}">Cancel</button>`
+      : `<button class="x" data-drop="${job.id}" type="button" title="remove this finished job from the list (the case stays)">Remove</button>`;
+    return `<tr class="${job.case ? "click" : ""}" data-sha="${esc(job.case || "")}"${title}><td class="name">${kind}${esc(job.name)}${bar}</td><td>${label}</td><td class="mono">${time}</td><td class="pin">${cancel}</td></tr>`;
   });
-  $("jobs").innerHTML = rows.join("") || `<tr><td colspan="3" class="empty">queue empty &middot; drop samples to start</td></tr>`;
+  $("jobs").innerHTML = rows.join("") || `<tr><td colspan="4" class="empty">queue empty &middot; add samples and press Start triage</td></tr>`;
   const running = state.jobs.filter((job) => job.state === "running").length;
   const queued = state.jobs.filter((job) => job.state === "queued").length;
-  $("status").textContent = running || queued ? `${running} running \u00b7 ${queued} waiting` : "engine idle";
+  $("status").textContent = running || queued ? `${running}/${state.workers} running \u00b7 ${queued} waiting` : "engine idle";
   $("dot").className = "dot" + (running || queued ? " busy" : "");
+  $("slots").innerHTML = Array.from({ length: state.workers }, (_v, index) => `<i class="${index < running ? "on" : ""}"></i>`).join("");
+  $("cancelall").disabled = !(running || queued);
+  $("jobs").querySelectorAll("[data-drop]").forEach((button) => {
+    button.onclick = (event) => { event.stopPropagation(); api("/api/clear", { ids: [+button.dataset.drop] }).then(refresh).catch((error) => say(error.message, true)); };
+  });
+  $("jobs").querySelectorAll("[data-cancel]").forEach((button) => {
+    button.onclick = (event) => { event.stopPropagation(); button.disabled = true; api("/api/cancel", { ids: [+button.dataset.cancel] }).then(refresh).catch((error) => say(error.message, true)); };
+  });
 }
 
 function renderStats(list) {
@@ -325,15 +463,17 @@ function renderCases() {
       <td class="name" title="${esc(item.original_path)}">${esc(item.name)}</td><td>${badge(item.final)}</td>
       <td>${esc(item.subtype || "")}${item.family ? " &middot; <b>" + esc(item.family) + "</b>" : ""}</td>
       <td>${conf(item.confidence)}</td><td>${item.needs_review ? '<span class="mono" style="color:var(--pup)">review</span>' : ""}</td>
-      <td class="mono">${esc(item.sha256.slice(0, 16))}&hellip;</td></tr>`;
-  }).join("") || `<tr><td colspan="6" class="empty">no cases match</td></tr>`;
+      <td class="mono">${esc(item.sha256.slice(0, 16))}&hellip;</td>
+      <td class="pin"><button class="x" data-del="${esc(item.sha256)}" type="button" title="delete this case and its files">Delete</button></td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="empty">no cases match</td></tr>`;
+  $("cases").querySelectorAll("[data-del]").forEach((button) => { button.onclick = (event) => { event.stopPropagation(); removeCases([button.dataset.del]); }; });
   state.cases.forEach((item) => state.seen.add(item.sha256 + item.modified));
   state.first = false;
   renderDetail();
 }
 
 // Result tabs and highlighters follow the IDA AI Malware Analyst plugin (TAB_COLORS, OutputHighlighter, YaraHighlighter).
-const TABS = [["Summary", "#2D7FF9"], ["Triage", "#12A594"], ["Report", "#8E6CEF"], ["YARA", "#F76B15"], ["Indicators", "#F5A524"], ["Children", "#E5484D"]];
+const TABS = [["Summary", "#2D7FF9"], ["Triage", "#12A594"], ["Report", "#8E6CEF"], ["YARA", "#F76B15"], ["Indicators", "#F5A524"], ["Children", "#E5484D"], ["Actions", "#0EA5E9"]];
 const HL_OUTPUT = [
   [/\b(MALWARE|Malicious|malicious)\b/, "var(--malware)", true],
   [/\b(PUP\/PUA|SUSPICIOUS-INCONCLUSIVE|INCONCLUSIVE|Suspicious|suspicious|PUP)\b/, "var(--pup)", true],
@@ -378,7 +518,9 @@ async function copy(text, button) {
   try { await navigator.clipboard.writeText(text); button.textContent = "Copied \u2713"; } catch (_e) { button.textContent = "Copy failed"; }
   setTimeout(() => { button.textContent = button.dataset.label; }, 1300);
 }
-const detail = { sha: "", modified: 0, data: null, tab: "Summary" };
+const detail = { sha: "", modified: 0, data: null, tab: "Summary", actions: "" };
+if (/^[0-9a-f]{64}$/.test(link.get("case") || "")) state.selected = link.get("case");
+if (TABS.some(([name]) => name === link.get("tab"))) detail.tab = link.get("tab");
 
 async function renderDetail() {
   const item = state.cases.find((value) => value.sha256 === state.selected);
@@ -391,7 +533,8 @@ async function renderDetail() {
     if (detail.sha !== item.sha256) return;
   }
   const tabs = TABS.map(([name, color]) => `<button class="tab${name === detail.tab ? " on" : ""}" data-tab="${name}" style="--c:${color}" type="button">${name}</button>`).join("");
-  $("detail").innerHTML = `<div class="dhead">${badge(item.final)}<h3 title="${esc(item.original_path)}">${esc(item.name)}</h3></div><div class="tabs">${tabs}</div><div class="pane" id="pane"></div>`;
+  $("detail").innerHTML = `<div class="dhead">${badge(item.final)}<h3 title="${esc(item.original_path)}">${esc(item.name)}</h3><span class="grow" style="flex:1"></span><button class="x" id="delcase" type="button">Delete case</button></div><div class="tabs">${tabs}</div><div class="pane" id="pane"></div>`;
+  $("delcase").onclick = () => removeCases([item.sha256]);
   $("detail").querySelectorAll(".tab").forEach((button) => { button.onclick = () => { detail.tab = button.dataset.tab; $("detail").innerHTML = ""; renderDetail(); }; });
   renderPane(item);
 }
@@ -422,6 +565,7 @@ function renderPane(item) {
     $("openfolder").onclick = (event) => { event.preventDefault(); api("/api/open", { sha256: item.sha256 }).catch((error) => say(error.message, true)); };
     return;
   }
+  if (detail.tab === "Actions") { renderActions(item, pane); return; }
   if (data.error) { pane.innerHTML = `<div class="empty">${esc(data.error)}</div>`; return; }
   if (detail.tab === "Triage") {
     text = data.triage || "";
@@ -435,8 +579,11 @@ function renderPane(item) {
     const check = data.yara_check || {};
     const rules = data.yara || [];
     text = rules.map((rule) => rule.text).join("\n\n");
-    const status = Object.keys(check).length ? `<div class="msg">${esc(check.status ? check.status + ": " : "")}${esc(check.verification || check.message || "")}</div>` : "";
-    pane.innerHTML = rules.length ? tools("Copy rule") + status + rules.map((rule) => `<pre class="out">${highlight(rule.text, HL_YARA)}</pre>`).join("")
+    const saved = check.saved_to_user_rules ? `<div class="msg" style="color:var(--clean)">saved to rules\\user_rules.yar: the next sample of this family is caught by this rule</div>`
+      : check.save_message ? `<div class="msg">not saved to user_rules.yar: ${esc(check.save_message)} ${esc((check.save_checks || []).filter((c) => !c.ok).map((c) => c.check + ": " + c.detail).join("; "))}</div>` : "";
+    const status = Object.keys(check).length ? `<div class="msg">${esc(check.status ? check.status + ": " : "")}${esc(check.verification || check.message || "")}</div>` + saved : "";
+    const save = check.file && !check.saved_to_user_rules ? `<a href="#" id="saverule">Save to user_rules.yar</a>` : "";
+    pane.innerHTML = rules.length ? `<div class="links"><a href="#" class="copy" data-label="Copy rule">Copy rule</a>${save}</div>` + status + rules.map((rule) => `<pre class="out">${highlight(rule.text, HL_YARA)}</pre>`).join("")
       : `<div class="empty">no draft rule &middot; the engine writes one only for MALWARE without a family rule</div>`;
   } else if (detail.tab === "Indicators") {
     const iocs = data.iocs || [];
@@ -450,29 +597,134 @@ function renderPane(item) {
       kids.map((child) => `<tr class="click" data-sha="${esc(child.sha256)}"><td>${badge(ENGINE_CLASS[child.classification] || child.classification || "ERROR")}</td><td>${esc(child.subtype || "")}</td><td>${esc(child.via || "")}</td><td class="mono">${esc(String(child.sha256 || "").slice(0, 16))}&hellip;</td></tr>`).join("")}</tbody></table></div><div class="hint">click a child to open its own case</div>`
       : `<div class="empty">no embedded or decrypted files were triaged as child cases</div>`;
   }
+  if ($("saverule")) $("saverule").onclick = async (event) => {
+    event.preventDefault();
+    try { await api("/api/action", { kind: "yara", sha256: item.sha256 }); say("rule check and save queued (compile, sample, clean corpus)"); refresh(); }
+    catch (error) { say(error.message, true); }
+  };
   pane.querySelectorAll(".copy").forEach((button) => { button.onclick = (event) => { event.preventDefault(); copy(text, button); }; });
+}
+
+function providerOptions(selected) {
+  const gates = state.gates || { ai: { providers: [] } };
+  return [`<option value="">${esc(gates.ai.provider ? "configured (" + gates.ai.provider + ")" : "configured")}</option>`]
+    .concat(gates.ai.providers.map((name) => `<option value="${esc(name)}"${name === selected ? " selected" : ""}>${esc(name)}</option>`)).join("");
+}
+function missing(list) { return list && list.length ? `<div class="miss">not on this host: ${list.map(esc).join("; ")}</div>` : ""; }
+
+function renderActions(item, pane) {
+  const gates = state.gates;
+  if (!gates) { pane.innerHTML = `<div class="empty">checking what this host allows&hellip;</div>`; loadGates().then(() => renderDetailAgain()); return; }
+  const mine = state.jobs.filter((job) => job.case === item.sha256 && job.kind !== "triage").slice(-6).reverse();
+  const history = mine.map((job) => `<div class="links" style="margin:6px 0 2px"><span class="kind">${KIND[job.kind]}</span><span class="badge ${esc(job.state === "done" ? "CLEAN" : job.state === "error" ? "ERROR" : job.state)}">${esc(job.state)}</span></div>${job.output ? `<pre class="out" style="max-height:30vh">${highlight(job.output, HL_OUTPUT)}</pre>` : ""}`).join("");
+  pane.innerHTML = `<div class="actions">
+    <div class="act"><h4><span class="tag ${gates.ai.enabled ? "on" : "lock"}">L4</span>AI investigation</h4>
+      <p>Runs the AI on this case's facts (text only, no tools) when a trigger holds; its evidence can only raise the verdict.</p>
+      ${gates.ai.enabled ? "" : '<div class="miss">ai.enabled is off in config\\pipeline.json: the analyst turns it on there (it sends sample-derived text to the provider)</div>'}
+      <select id="a_provider">${providerOptions("")}</select>
+      <button type="button" data-act="ai"${gates.ai.enabled ? "" : " disabled"}>Investigate with AI</button></div>
+    <div class="act"><h4><span class="tag on">STATIC</span>UPX unpack</h4>
+      <p>upx -d on a copy of the sample, then a re-triage so the unpacked image becomes a child case. Nothing runs.</p>
+      <button type="button" data-act="upx">Unpack UPX</button></div>
+    <div class="act"><h4><span class="tag on">STATIC</span>Re-triage</h4>
+      <p>Triage the case again: new decode recipes and unpacked images are picked up as child cases.</p>
+      <button type="button" data-act="retriage">Re-triage</button></div>
+    <div class="act danger"><h4><span class="tag lock">EMULATED</span>Speakeasy emulation</h4>
+      <p>Emulates the module (no real execution). Allowed only behind the isolation gate, for this one sample.</p>${missing(gates.emulation.missing)}
+      <input type="text" id="a_confirm_e" placeholder="paste this sample's full SHA-256 to confirm" spellcheck="false">
+      <button type="button" data-act="emulate"${gates.emulation.ready ? "" : " disabled"}>Emulate</button></div>
+    <div class="act danger"><h4><span class="tag lock">DYNAMIC</span>Dynamic unpack (mal_unpack)</h4>
+      <p><b style="color:var(--rose2)">Runs the sample.</b> Isolated VM only, with a revertible snapshot; revert it afterwards.</p>${missing(gates.dynamic.missing)}
+      <input type="text" id="a_confirm_d" placeholder="paste this sample's full SHA-256 to confirm" spellcheck="false">
+      <label><input type="checkbox" id="a_snap"> a revertible VM snapshot was taken</label>
+      <button type="button" data-act="dynamic"${gates.dynamic.ready ? "" : " disabled"}>Run mal_unpack</button></div>
+  </div><div class="hint">SHA-256 of this case: <span class="mono">${esc(item.sha256)}</span> &middot; actions run in the queue and can be cancelled there</div>${history}`;
+  pane.querySelectorAll("[data-act]").forEach((button) => {
+    button.onclick = async () => {
+      const kind = button.dataset.act;
+      const body = { kind, sha256: item.sha256 };
+      if (kind === "ai") body.provider = $("a_provider").value;
+      if (kind === "emulate") body.confirm = $("a_confirm_e").value;
+      if (kind === "dynamic") { body.confirm = $("a_confirm_d").value; body.snapshot = $("a_snap").checked; }
+      button.disabled = true;
+      try { await api("/api/action", body); say(`${KIND[kind]} queued for ${item.name}`); refresh(); }
+      catch (error) { say(error.message, true); }
+      button.disabled = false;
+    };
+  });
+}
+async function removeCases(shas, all) {
+  const names = shas.map((sha) => (state.cases.find((item) => item.sha256 === sha) || {}).name || sha.slice(0, 12));
+  const sure = await ask({
+    danger: true, ok: all ? `Delete all ${state.cases.length}` : "Delete", cancel: "Keep",
+    title: all ? `Delete all ${state.cases.length} cases?` : (names.length > 1 ? `Delete ${names.length} cases?` : "Delete this case?"),
+    text: "Removes the case folder: verdict, reports, IOCs, YARA drafts, Ghidra project and the copy of the sample, and child cases no other case uses. Rules already saved to user_rules.yar stay.",
+    items: all ? [] : names });
+  if (!sure) return;
+  try {
+    const data = await api("/api/delete", all ? { all: true } : { sha256s: shas });
+    if (data.removed.includes(state.selected)) state.selected = "";
+    say(`${data.removed.length} case(s) deleted` + (data.kept_busy.length ? ` \u00b7 ${data.kept_busy.length} kept: a job is using them` : "")
+        + (data.failed.length ? ` \u00b7 failed: ${data.failed.join("; ")}` : ""), data.failed.length > 0);
+    refresh();
+  } catch (error) { say(error.message, true); }
+}
+function renderDetailAgain() { $("detail").innerHTML = ""; renderDetail(); }
+
+async function loadGates() {
+  try { state.gates = await api("/api/gates"); } catch (_e) { return; }
+  const gates = state.gates;
+  $("ai").disabled = !gates.ai.enabled; $("provider").disabled = !gates.ai.enabled;
+  $("optai").classList.toggle("off", !gates.ai.enabled);
+  $("provider").innerHTML = providerOptions($("provider").value);
+  $("optai").title = gates.ai.enabled ? "after each triage, the AI investigates when a trigger holds" : "off: set ai.enabled = true in config\\pipeline.json to use it";
+  $("dyntag").textContent = gates.dynamic.ready ? "READY" : "GATED";
+  $("dyntag").className = "tag " + (gates.dynamic.ready ? "on" : "lock");
 }
 
 async function refresh() {
   try {
     const data = await api("/api/state");
     state.jobs = data.jobs; state.cases = data.cases;
+    if (state.workers !== data.workers || state.suggested !== data.suggested_workers || !$("workers").value) {
+      state.workers = data.workers; state.suggested = data.suggested_workers;
+      if (document.activeElement !== $("workers")) $("workers").value = data.workers;
+      $("workers").max = data.max_workers;
+    }
+    $("workhint").title = `${state.workers} at a time; suggested ${state.suggested} for this PC (about 4 GB RAM per Ghidra export)`;
     renderJobs(); renderCases();
+    if (state.selected) {   // re-load the case only when one of its actions changed state (keeps typed input)
+      const sign = state.selected + state.jobs.filter((job) => job.case === state.selected && job.kind !== "triage").map((job) => job.id + job.state).join();
+      if (sign !== detail.actions) {
+        const first = !detail.actions || !detail.actions.startsWith(state.selected);
+        detail.actions = sign;
+        if (!first) { detail.modified = -1; renderDetail(); }
+      }
+    }
   } catch (error) { $("status").textContent = "disconnected"; $("dot").className = "dot off"; }
 }
 
-async function upload(files) {
-  if (!files.length) return;
-  const batch = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  const rescan = $("rescan").checked ? "1" : "0";
-  let done = 0;
+function size(bytes) { return bytes > 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB"; }
+function stage(files) {
   for (const file of files) {
-    say(`uploading ${file.name} (${done + 1}/${files.length})\u2026`);
-    try { await api(`/api/upload?name=${encodeURIComponent(file.name)}&batch=${batch}&rescan=${rescan}`, file, true); done += 1; }
-    catch (error) { say(`${file.name}: ${error.message}`, true); return; }
+    if (!state.staged.some((item) => item.name === file.name && item.size === file.size && item.lastModified === file.lastModified)) state.staged.push(file);
   }
-  say(`${done} sample(s) queued`);
-  refresh();
+  renderStaged();
+}
+function renderStaged() {
+  $("staged").innerHTML = state.staged.map((file, index) => `<li><span title="${esc(file.name)}">${esc(file.name)}</span><em>${size(file.size)}</em><button class="x" data-i="${index}" type="button" title="remove">&times;</button></li>`).join("");
+  $("staged").querySelectorAll(".x").forEach((button) => { button.onclick = () => { state.staged.splice(+button.dataset.i, 1); renderStaged(); }; });
+  $("stagedhint").textContent = state.staged.length ? `${state.staged.length} file(s) ready \u00b7 press Start triage` : "nothing starts until you press Start triage \u00b7 files are copied to inbox\\ and read, never run";
+}
+async function uploadStaged() {
+  const saved = [];
+  const batch = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  for (const [index, file] of state.staged.entries()) {
+    say(`copying ${file.name} to inbox (${index + 1}/${state.staged.length})\u2026`);
+    const data = await api(`/api/upload?name=${encodeURIComponent(file.name)}&batch=${batch}`, file, true);
+    saved.push(data.saved);
+  }
+  return saved;
 }
 
 function setTheme(next) {
@@ -496,31 +748,47 @@ function setTheme(next) {
 
 $("theme").onclick = () => setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
 $("go").onclick = async () => {
-  const paths = $("paths").value;
-  if (!paths.trim()) { say("enter at least one path, or drop files above", true); return; }
+  if (!$("paths").value.trim() && !state.staged.length) { say("drop or choose files above, or enter paths", true); return; }
   $("go").disabled = true;
   try {
-    const data = await api("/api/triage", { paths, recursive: $("recursive").checked, rescan: $("rescan").checked });
+    const saved = await uploadStaged();
+    const paths = saved.concat($("paths").value.split("\n")).join("\n");
+    const data = await api("/api/triage", { paths, recursive: $("recursive").checked, rescan: $("rescan").checked,
+                                            ai: $("ai").checked && !$("ai").disabled, provider: $("provider").value });
     say(`${data.added} sample(s) queued` + (data.missing.length ? ` \u00b7 not found: ${data.missing.join(", ")}` : ""), data.missing.length > 0);
+    state.staged = []; renderStaged();
     if (data.added) $("paths").value = "";
     refresh();
   } catch (error) { say(error.message, true); }
   $("go").disabled = false;
 };
+$("workers").onchange = () => {
+  const value = Math.max(1, parseInt($("workers").value, 10) || 1);
+  if (value > state.suggested) say(`${value} workers: above the suggested ${state.suggested}; a Ghidra export that runs out of memory is retried alone`);
+  api("/api/workers", { workers: value }).then(refresh).catch((error) => say(error.message, true));
+};
+$("cancelall").onclick = async () => {
+  if (await ask({ danger: true, title: "Cancel every job?", text: "Waiting jobs leave the queue; running ones are stopped (their whole process tree). Finished cases stay.", ok: "Cancel all jobs", cancel: "Keep running" }))
+    api("/api/cancel", { all: true }).then(refresh).catch((error) => say(error.message, true));
+};
 $("clear").onclick = () => api("/api/clear", {}).then(refresh);
+$("clearcases").onclick = () => { if (state.cases.length) removeCases(state.cases.map((item) => item.sha256), true); };
 $("filter").oninput = renderCases;
 const drop = $("drop");
 drop.onclick = () => $("picker").click();
-$("picker").onchange = (event) => { upload([...event.target.files]); event.target.value = ""; };
+$("picker").onchange = (event) => { stage([...event.target.files]); event.target.value = ""; };
 ["dragenter", "dragover"].forEach((name) => drop.addEventListener(name, (event) => { event.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach((name) => drop.addEventListener(name, (event) => { event.preventDefault(); drop.classList.remove("over"); }));
-drop.addEventListener("drop", (event) => upload([...event.dataTransfer.files]));
+drop.addEventListener("drop", (event) => stage([...event.dataTransfer.files]));
 document.addEventListener("click", (event) => {
   const row = event.target.closest("tr.click");
   if (row && row.dataset.sha) { state.selected = row.dataset.sha; if (!state.cases.some((c) => c.sha256 === state.selected)) say("that case has no verdict yet"); renderCases(); }
 });
+renderStaged();
 refresh();
+loadGates();
 setInterval(refresh, 2000);
+setInterval(loadGates, 60000);
 </script>
 </body>
 </html>

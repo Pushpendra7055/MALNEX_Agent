@@ -147,8 +147,18 @@ Run `malnex path` once so `malnex` works from any cmd or PowerShell window (it a
 admin). Without it, call `C:\malnex\malnex.bat`, or `.\malnex` inside the folder in PowerShell.
 
 The UI listens on `127.0.0.1` only and needs the session link it prints (a token in the link and a cookie): other users
-of the PC and web pages cannot reach it. Dropped files are copied to `inbox\` first; the samples are never run. Several
-samples are triaged at once (as many as CPU and RAM allow, or `malnex ui --workers N`), each in its own process.
+of the PC and web pages cannot reach it. Dropped or chosen files are only listed until you press **Start triage**; then
+they are copied to `inbox\` and queued. The samples are never run.
+
+- **Parallel:** one queue for every submission; the *Parallel samples* box (or `malnex ui --workers N`) sets how many run
+  at once, each in its own process. The suggested number comes from CPU and RAM (about 4 GB per Ghidra export).
+- **Cancel:** `×` on a queued sample removes it; on a running one it ends the whole process tree (Ghidra included).
+  *Cancel all* stops everything.
+- **Options:** static unpacking and deobfuscation (UPX, carving, decode recipes, de4dot) are part of every triage.
+  *AI investigation after triage* is offered when `ai.enabled` is true in `config\pipeline.json` (the UI never turns it on).
+- **Actions tab of a case:** AI investigation, UPX unpack, re-triage, and, behind the isolation gate, Speakeasy emulation
+  `[EMULATED]` and mal_unpack `[DYNAMIC]`. Each gated run needs the sample's full SHA-256 pasted as confirmation, and
+  mal_unpack also a VM snapshot; the tab shows what this host is missing.
 
 ## What you get
 
@@ -169,7 +179,7 @@ Supports PE (native and .NET), scripts, LNK, MSI, PDF, Office documents, archive
 
 | Command | For |
 |---|---|
-| `malnex triage <file> ...` | triage one or more files |
+| `malnex triage <file> ...` | triage one or more files; a file already analysed with the same engine, rules and learned data is shown from its last run at once (`--fresh` analyses again, `--rescan` also redoes the Ghidra export) |
 | `malnex batch <folder> --recursive` | many files, one isolated process each |
 | `malnex ui [--workers N] [--port N]` | the browser UI on 127.0.0.1 (also `MALNEX-UI.bat`) |
 | `malnex path` | add malnex to your user PATH, once |
@@ -177,6 +187,7 @@ Supports PE (native and .NET), scripts, LNK, MSI, PDF, Office documents, archive
 | `malnex recipe` | run a decryption recipe; annotate the Ghidra project |
 | `malnex unpack` | unpack a packed case: UPX statically (also automatic in triage), `mal_unpack` dumps behind the VM gate; unpacked images become child cases |
 | `malnex fingerprint` | match and store function fingerprints |
+| `malnex strings <file\|case>` | ASCII and UTF-16LE strings with file offset and section (`--grep`, `--section`, `--kind`) |
 | `malnex ai` | evidence-checked verdicts and AI sign-in (`providers`, `login`, `logout`, `test`) |
 | `malnex agents` | keep the three agents' skills and MCP entries in step |
 | `malnex doctor --self-test` | check the installation end to end |

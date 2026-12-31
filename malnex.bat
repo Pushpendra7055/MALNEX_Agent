@@ -10,6 +10,7 @@ if /i "%~1"=="ui" set "SCRIPT=ui.py"
 if /i "%~1"=="yara" set "SCRIPT=yara_tool.py"
 if /i "%~1"=="recipe" set "SCRIPT=recipe_tool.py"
 if /i "%~1"=="fingerprint" set "SCRIPT=fingerprint_tool.py"
+if /i "%~1"=="strings" set "SCRIPT=strings_tool.py"
 if /i "%~1"=="unpack" set "SCRIPT=unpack_tool.py"
 if /i "%~1"=="ai" set "SCRIPT=ai_tool.py"
 if /i "%~1"=="doctor" set "SCRIPT=engine\install\doctor.py"
@@ -40,7 +41,7 @@ exit /b %ERRORLEVEL%
 echo malnex is not set up on this PC: run setup.bat first.
 exit /b 2
 :usage
-echo Usage: malnex [triage, batch, ui, path, yara, recipe, fingerprint, unpack, ai, agents, doctor, package] [options]
+echo Usage: malnex [triage, batch, ui, path, yara, recipe, fingerprint, strings, unpack, ai, agents, doctor, package] [options]
 echo Latest YARA rules (Malpedia, YARA-Forge, Yara_Repo): run setup.bat again - every setup refreshes them
 echo AI sign-in: malnex ai providers / malnex ai login [claude_code, codex, gemini_cli]
 echo Example: malnex triage C:\samples\file.bin

@@ -49,7 +49,7 @@ def run(config: Dict[str, Any], assembly: Path, out_cs: Path, timeout_seconds: i
     full = command + [str(assembly), str(out_cs), "--max-seconds", str(int(timeout_seconds)),
                       "--index", str(out_cs.with_suffix(".json"))]
     try:
-        completed = subprocess.run(full, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        completed = subprocess.run(full, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                    timeout=timeout_seconds + 60, env=env, cwd=str(out_cs.parent))
     except subprocess.TimeoutExpired:
         return {"status": "timeout", "note": "ildecomp did not finish in {0}s".format(timeout_seconds + 60)}

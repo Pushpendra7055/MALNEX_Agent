@@ -19,6 +19,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="malnex static triage")
     parser.add_argument("samples", nargs="+")
     parser.add_argument("--rescan", action="store_true", help="re-run the Ghidra export for an existing case")
+    parser.add_argument("--fresh", action="store_true",
+                        help="analyse again even when nothing changed (keeps the Ghidra export); without it an "
+                             "unchanged case is shown from the last run")
     args = parser.parse_args()
     status = 0
     for sample in args.samples:
@@ -28,7 +31,7 @@ def main() -> int:
             status = 1
             continue
         try:
-            result = pipeline.run(path, rescan=args.rescan)
+            result = pipeline.run(path, rescan=args.rescan, fresh=args.fresh)
         except Exception as exc:  # report and continue with the next sample
             print(json.dumps({"sample": sample, "error": "{0}: {1}".format(type(exc).__name__, exc)}), flush=True)
             status = 1
@@ -40,7 +43,7 @@ def main() -> int:
                           "needs_review": verdict.get("needs_review"),
                           "classification": verdict.get("classification"), "subtype": verdict.get("subtype"),
                           "score": verdict.get("score"), "confidence": verdict.get("confidence"),
-                          "timings": result.get("timings")}), flush=True)
+                          "timings": result.get("timings"), "reused": bool(result.get("reused"))}), flush=True)
     return status
 
 

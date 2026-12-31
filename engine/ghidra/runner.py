@@ -31,7 +31,7 @@ def export(config: Dict[str, Any], sample: Path, case_dir: Path, timeout_seconds
     heap = toolpaths.ghidra_heap_mb(config, workers)
     if heap:
         command += ["--max-heap-mb", str(heap)]
-    completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout_seconds + 300,
+    completed = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout_seconds + 300,
                                env=toolpaths.ghidra_env(config))
     (case_dir / "logs").mkdir(exist_ok=True)
     (case_dir / "logs" / "ghidra_export.log").write_text(completed.stdout + "\n" + completed.stderr, encoding="utf-8")

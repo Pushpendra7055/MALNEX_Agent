@@ -95,9 +95,35 @@ def _build_rule(config: Dict[str, Any], triage: Any, copy: Path, case: Path, dot
         triage.outcome = dataclasses.replace(triage.outcome, verdict=local)
         inputs = builder.gather(config, triage, copy, case.name[:12], dotnet_step.assessment if dotnet_step else None)
         result, _used = builder.generate(config, inputs, copy)
-        return builder.write_case(case, result)
+        summary = builder.write_case(case, result)
     except Exception as exc:
         return {"status": "error", "verification": "{0}: {1}".format(type(exc).__name__, str(exc)[:200])}
+    return _save_rule(config, case, summary)
+
+
+def _save_rule(config: Dict[str, Any], case: Path, summary: Dict[str, Any]) -> Dict[str, Any]:
+    """Append a verified draft with no weakness to rules\\user_rules.yar (``yara.auto_save``, on by default), so the next
+    sample of the same family is caught by a rule. Same checks as ``ai_tool.py yara-save``: new name, compiles, matches
+    the sample, no hit in the clean corpus, the whole file still compiles. Never blocks the pipeline."""
+    if not config.get("yara", {}).get("auto_save", True) or summary.get("status") != "verified" or \
+            summary.get("needs_refinement") or not summary.get("file"):
+        return summary
+    from engine.yara import user_rules
+
+    try:
+        path = case / "yara" / summary["file"]
+        text = user_rules._set_meta(path.read_text(encoding="utf-8"), "note",
+                                    "Built by the local engine from a MALWARE verdict; verified by malnex (sample match, "
+                                    "clean corpus)", overwrite=False)
+        saved, checks, message = user_rules.append(config, text, case)
+    except Exception as exc:
+        saved, checks, message = False, [], "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
+    summary.update(saved_to_user_rules=saved, save_message=message, save_checks=checks)
+    try:
+        (case / "yara" / "yara.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return summary
 
 
 def _family(config: Dict[str, Any], copy: Path, case: Path, hashes: Dict[str, Any], rules: Any, layers: Dict[str, Any],
@@ -145,23 +171,71 @@ def _apply_family(verdict: Dict[str, Any], family: Dict[str, Any]) -> Dict[str, 
 _BUILD: List[str] = []
 
 
+#: engine folders whose code cannot change a verdict (front end, installer): editing them keeps cached children valid
+_BUILD_SKIP = ("ui", "install")
+
+
 def engine_build() -> str:
-    """Fingerprint of the engine's code (size + mtime of every .py under engine\\): a cached child verdict is reused only
-    when the code that produced it is the same, not just the version string."""
+    """Fingerprint of the code that produces a verdict (the content of every .py under engine\\, without the UI and the
+    installer): a cached child verdict is reused only when that code is the same, not just the version string. Content,
+    not file times, so a copy, a checkout or an unrelated edit does not make every child case run again."""
     if not _BUILD:
         import hashlib
 
         digest = hashlib.sha256()
-        for item in sorted((ROOT / "engine").rglob("*.py")):
-            if "__pycache__" in item.parts:
+        base = ROOT / "engine"
+        for item in sorted(base.rglob("*.py")):
+            relative = item.relative_to(base)
+            if "__pycache__" in item.parts or relative.parts[0] in _BUILD_SKIP:
                 continue
             try:
-                stat = item.stat()
+                data = item.read_bytes().replace(b"\r\n", b"\n")
             except OSError:
                 continue
-            digest.update("{0}|{1}|{2}\n".format(item.relative_to(ROOT), stat.st_size, int(stat.st_mtime)).encode("utf-8"))
+            digest.update(relative.as_posix().encode("utf-8") + b"\0" + hashlib.sha256(data).digest())
         _BUILD.append(digest.hexdigest()[:16])
     return _BUILD[0]
+
+
+_INPUT_HASHES: Dict[Tuple[str, int, int], bytes] = {}   # (path, size, mtime) -> content hash, per process
+
+
+def analysis_inputs(config: Dict[str, Any]) -> str:
+    """Fingerprint of everything outside the sample that can change a verdict: the engine code (``engine_build``), the
+    content of every rule file the scan uses (Malpedia, YARA-Forge, Yara_Repo, user_rules.yar, family packs) with the
+    disabled.txt / features.json next to them, and the learned rules and recipes in knowledge\\. A case whose
+    verdict carries the same fingerprint is shown again as it is instead of being analysed again."""
+    import hashlib
+
+    digest = hashlib.sha256(engine_build().encode("ascii"))
+    files = list(yara_scan.rule_files(config))
+    for folder in sorted({item.parent for item in files}):
+        files += [folder / "disabled.txt", folder / "features.json"]
+    knowledge = ROOT / "knowledge"
+    if knowledge.is_dir():
+        files += sorted(item for item in knowledge.rglob("*") if item.is_file() and item.suffix.lower() in (".json", ".yar", ".yara", ".txt"))
+    for item in sorted(set(files)):
+        try:
+            info = item.stat()
+            key = (str(item).lower(), info.st_size, info.st_mtime_ns)
+            if key not in _INPUT_HASHES:
+                _INPUT_HASHES[key] = hashlib.sha256(item.read_bytes()).digest()
+        except OSError:
+            continue
+        digest.update(key[0].encode("utf-8", "replace") + b"\0" + _INPUT_HASHES[key])
+    return digest.hexdigest()[:16]
+
+
+def _reusable(case: Path, inputs: str) -> Optional[Dict[str, Any]]:
+    """The recorded verdict of ``case`` when it was made by this engine with these inputs (else None)."""
+    try:
+        recorded = json.loads((case / "verdict.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (recorded.get("engine") == __version__ and recorded.get("engine_build") == engine_build()
+            and recorded.get("inputs") == inputs and (case / "triage.md").is_file() and (case / "facts.json").is_file()):
+        return recorded
+    return None
 
 
 def _child(path: Path, name: str, cases_dir: Optional[Path], rescan: bool, chain: Tuple[str, ...]) -> Dict[str, Any]:
@@ -171,12 +245,9 @@ def _child(path: Path, name: str, cases_dir: Optional[Path], rescan: bool, chain
     if digest in chain:
         return {"verdict": {}, "case": str(case), "error": "contains itself"}
     if not rescan:
-        try:
-            recorded = json.loads((case / "verdict.json").read_text(encoding="utf-8"))
-            if recorded.get("engine") == __version__ and recorded.get("engine_build") == engine_build():
-                return {"verdict": recorded, "case": str(case), "reused": True}
-        except (OSError, ValueError):
-            pass
+        recorded = _reusable(case, analysis_inputs(load_config()))
+        if recorded is not None:
+            return {"verdict": recorded, "case": str(case), "reused": True}
     try:
         return run(path, cases_dir, rescan, chain=chain, name=name)
     except Exception as exc:
@@ -190,7 +261,8 @@ def _finish(config: Dict[str, Any], case: Path, verdict: Dict[str, Any], facts: 
     from engine.report import writer
 
     plain = _jsonable(facts)
-    verdict = final_verdict.finalize(dict(_jsonable(verdict), engine=__version__, engine_build=engine_build()), plain)
+    verdict = final_verdict.finalize(dict(_jsonable(verdict), engine=__version__, engine_build=engine_build(),
+                                          inputs=analysis_inputs(config)), plain)
     _write(case / "facts.json", plain)
     _write(case / "verdict.json", verdict)
     if config.get("ai", {}).get("enabled") is True and not chain:
@@ -273,8 +345,10 @@ def _run_nonpe(config: Dict[str, Any], copy: Path, case: Path, name: str, origin
 
 
 def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, chain: Tuple[str, ...] = (),
-        name: str = "") -> Dict[str, Any]:
-    """Triage one file. ``chain``: SHA-256 of the containers it came out of; ``name``: its original file name."""
+        name: str = "", fresh: bool = False) -> Dict[str, Any]:
+    """Triage one file. ``chain``: SHA-256 of the containers it came out of; ``name``: its original file name.
+    A case already analysed with the same engine, rules and learned data is returned as it is, unless ``rescan``
+    (Ghidra again too) or ``fresh`` (analyse again, keep the Ghidra export: after an unpack added images to the case)."""
     from engine.analysis import local_triage, peel_step, toolchain
     from engine.deobf import annotations
     from engine.unpack import children, recipe_runner
@@ -286,6 +360,19 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
     copy = case / "sample.bin"
     original = _original(Path(sample), case)
     timings: Dict[str, Any] = {}
+    if not rescan and not fresh:
+        # already analysed with the same engine, rules and learned data: nothing could come out differently, so the
+        # stored case is shown as it is (a changed rule file, a new recipe or an engine update runs it again)
+        started = time.monotonic()
+        recorded = _reusable(case, analysis_inputs(config))
+        if recorded is not None:
+            try:
+                route = json.loads((case / "facts.json").read_text(encoding="utf-8")).get("route") or "reused"
+            except (OSError, ValueError):
+                route = "reused"
+            route = route.get("route", "reused") if isinstance(route, dict) else route
+            return {"case": str(case), "route": route, "verdict": recorded, "reused": True,
+                    "timings": {"reused": round(time.monotonic() - started, 2)}}
 
     def timed(label: str, action: Callable[[], Any]) -> Any:
         started = time.monotonic()

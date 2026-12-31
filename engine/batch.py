@@ -61,32 +61,41 @@ def _read(path: Path) -> Dict[str, Any]:
         return {}
 
 
-def run_tree(command: Sequence[str], timeout: float,
-             env: Optional[Dict[str, str]] = None) -> "subprocess.CompletedProcess[str]":
+def kill_tree(process: "subprocess.Popen[str]") -> None:
+    """End a process and everything it started (Ghidra, Java): taskkill /T on Windows."""
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe"),
+                        "/T", "/F", "/PID", str(process.pid)], capture_output=True, timeout=30)
+    process.kill()
+
+
+def run_tree(command: Sequence[str], timeout: float, env: Optional[Dict[str, str]] = None,
+             on_start: Optional[Callable[["subprocess.Popen[str]"], None]] = None) -> "subprocess.CompletedProcess[str]":
     """``subprocess.run`` whose timeout ends the whole process tree it started: a Ghidra export left running would
-    keep the case project locked."""
+    keep the case project locked. ``on_start`` gets the process (the UI cancels a job with ``kill_tree``)."""
     process = subprocess.Popen(list(command), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                text=True, encoding="utf-8", errors="replace", env=env)
+    if on_start is not None:
+        on_start(process)
     try:
         out, err = process.communicate(timeout=timeout)
     except BaseException:   # timeout, or Ctrl+C
-        if os.name == "nt":
-            subprocess.run([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe"),
-                            "/T", "/F", "/PID", str(process.pid)], capture_output=True, timeout=30)
-        process.kill()
+        kill_tree(process)
         process.communicate()
         raise
     return subprocess.CompletedProcess(list(command), process.returncode, out, err)
 
 
 def run_one(sample: Path, timeout: float = DEFAULT_TIMEOUT, extra: Sequence[str] = (), runner: Path = RUNNER,
-            workers: int = 1) -> Dict[str, Any]:
+            workers: int = 1, on_start: Optional[Callable[["subprocess.Popen[str]"], None]] = None) -> Dict[str, Any]:
     started = time.monotonic()
     result: Dict[str, Any] = {"sample": str(sample)}
     # the Ghidra export sizes its heap from the RAM it shares with the other workers (engine.ghidra.runner)
     env = dict(os.environ, MALNEX_BATCH_WORKERS=str(max(1, workers)))
     try:
-        done = run_tree([sys.executable, "-I", str(runner), str(sample)] + list(extra), timeout, env)
+        done = run_tree([sys.executable, "-I", str(runner), str(sample)] + list(extra), timeout, env, on_start)
     except subprocess.TimeoutExpired:
         result["error"] = "timed out after {0:g} s".format(timeout)
     except OSError as exc:

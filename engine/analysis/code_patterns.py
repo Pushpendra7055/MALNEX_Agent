@@ -38,6 +38,11 @@ MODULE = {"GetModuleHandleA", "GetModuleHandleW", "GetModuleHandleExA", "GetModu
 CARRIER = re.compile(r"\*\.(png|jpe?g|bmp|gif|ico|tiff?|webp|wav|mp3|dat|bin|log|txt|tmp|db|cfg|ini|pak)\b", re.I)
 IMAGE_EXT = {"png", "jpg", "jpeg", "bmp", "gif", "ico", "tif", "tiff", "webp", "wav", "mp3"}
 DEPTH = 2
+#: a function that references this many distinct APIs itself fills an import table by hand (the IAT of an image it maps
+#: into memory): it stores the pointers, it does not call them, so it is not the payload chain
+IAT_FILL_MIN = 40
+IAT_FILL_DENSITY = 0.25   # ... in a short run of stores: at least one API pointer per four instructions, none called
+MANUAL_MAP_WEIGHT = 10
 
 
 def _api(name: str) -> str:
@@ -145,6 +150,21 @@ class _Graph:
         return apis, texts, seen
 
 
+def _fills_table(raw: Dict[str, Any], function: Dict[str, Any], graph: "_Graph") -> bool:
+    """True for a dense run of API-pointer stores with no call among them (a hand-built import table), not a large
+    function that calls many APIs (notepad's WinMain references 54)."""
+    heads = set(function.get("heads") or ())
+    if not heads or len(graph.apis.get(function["entry"], ())) < IAT_FILL_DENSITY * len(heads):
+        return False
+    named = {int(k): str(v) for k, v in (raw.get("named") or {}).items() if str(k).isdigit()}
+    thunks = {f["entry"] for f in raw.get("functions") or () if f.get("thunk")}
+    for source, target, kind in raw.get("references") or ():
+        if source in heads and kind == "c" and (target in thunks or (target in named and (
+                named[target].startswith(("PTR_", "__imp_")) or "::" in named[target]))):
+            return False
+    return True
+
+
 def _body(image: Image, function: Dict[str, Any]) -> bytes:
     if image.kind != "pe" and not image.sections:
         return b""
@@ -172,9 +192,22 @@ def scan(raw_path: Path, data: bytes, is_dll: bool) -> Tuple[List[StaticFinding]
     facts: Dict[str, Any] = {}
 
     # 1. file -> executable memory (the deepest function that has the whole chain itself wins, else the caller)
+    fills = sorted((len(graph.apis.get(f["entry"], ())), f["entry"]) for f in graph.functions
+                   if len(graph.apis.get(f["entry"], ())) >= IAT_FILL_MIN and _fills_table(raw, f, graph))
+    fillers = {entry for _count, entry in fills}
+    if fills:
+        count, entry = fills[-1]
+        findings.append(StaticFinding("manual_map", "fills an import table by hand ({0} API pointers stored in one "
+                                      "function): it maps a hidden image into memory itself instead of letting Windows "
+                                      "load it".format(count), MANUAL_MAP_WEIGHT, _hex(entry)))
+        facts["manual_map"] = _hex(entry)
     loaders: List[Tuple[int, Set[str], Set[str]]] = []
     for f in graph.functions:
+        if f["entry"] in fillers:
+            continue
         apis, texts, _seen = graph.closure(f["entry"], 1)
+        if _seen & fillers:
+            apis = set().union(*(graph.apis.get(item, set()) for item in _seen - fillers))
         if apis & FILE_READ and apis & ALLOC and apis & PROTECT and (apis & RUN or "ReadFile" in apis):
             loaders.append((f["entry"], apis, texts))
     if loaders:
@@ -230,7 +263,18 @@ def scan(raw_path: Path, data: bytes, is_dll: bool) -> Tuple[List[StaticFinding]
             break
 
     names = {item.category for item in findings}
-    if "file_payload_exec" in names:
+    if is_dll and "host_code_patch" in names and ("file_payload_exec" in names or "payload_carrier" in names):
+        # the host EXE is stopped at its entry point while the DLL runs a payload it reads from disk: a side-loading
+        # hijack. Decisive however much library code (CRT, a bundled tool) surrounds it.
+        findings.append(StaticFinding("side_loading", "side-loading hijack: patches the entry point of the EXE that loads "
+                                      "it ({0}) and runs a payload read from a file ({1})".format(
+                                          facts["host_patch"]["function"], facts.get("payload_loader") or "?"),
+                                      20, facts["host_patch"]["function"]))
+        names.add("side_loading")
+        facts["subtype"] = "Loader (DLL side-loading)"
+        facts["next_step"] = ("find the payload file next to the host program, decode it statically (the loader at {0}) "
+                              "and triage it as a child".format(facts.get("payload_loader") or facts["host_patch"]["function"]))
+    if "file_payload_exec" in names and "side_loading" not in names:
         where = "{0} payload".format(facts["carrier"]) if facts.get("carrier") else "payload file"
         facts["subtype"] = "Shellcode loader" + (", {0}".format(where) if facts.get("carrier") else "")
         facts["next_step"] = ("recover the {0} that sits next to the host program, decode it statically (recipe: the "

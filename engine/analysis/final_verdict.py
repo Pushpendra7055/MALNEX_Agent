@@ -96,6 +96,10 @@ def _unpack_step(reason: str) -> str:
             "[DYNAMIC] and needs the analyst's consent")
 
 
+def _launcher(evidence: List[tuple]) -> str:
+    return next((text for _weight, text in evidence if text.startswith("companion script launcher: ")), "")
+
+
 def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
     """A copy of ``verdict`` with ``final``, ``reason``, ``next_step``, ``warnings`` and ``needs_review``."""
     out = dict(verdict)
@@ -108,7 +112,7 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
     patterns.update({k: v for k, v in (facts.get("code_patterns") or {}).items() if v})
     if label == "MALWARE" and patterns.get("subtype") and (not subtype or subtype.startswith(("Loader", "Generic"))):
         # the call-graph step named the loader's job: "Shellcode loader, *.png payload (DLL side-loading)"
-        subtype = patterns["subtype"] + (" (DLL side-loading)" if "side-loading" in subtype else "")
+        subtype = patterns["subtype"] + (" (DLL side-loading)" if "side-loading" in subtype and "side-loading" not in patterns["subtype"] else "")
         out["subtype"] = subtype
     hidden = hidden_reason(verdict, facts)
     warnings = _open_points(verdict, facts)
@@ -130,6 +134,11 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
     elif hidden:
         final, reason, step = INCONCLUSIVE, "the code that matters is not readable: " + hidden, _unpack_step(hidden)
         warnings.insert(0, "not clean: nothing malicious was seen because the code was not seen")
+    elif label in ("LEGITIMATE", "SUSPICIOUS-INCONCLUSIVE") and _launcher(evidence):
+        final = INCONCLUSIVE
+        reason = _launcher(evidence)[len("companion script launcher: "):]
+        warnings.insert(0, "not clean: this file only starts a script; the verdict belongs to that script")
+        step = "find the script next to the program and triage it (malnex triage <script>)"
     elif label == "LEGITIMATE":
         final = CLEAN
         reason = "no malicious or unwanted behaviour in the code that was read"
@@ -141,7 +150,8 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
     elif label == "SUSPICIOUS-INCONCLUSIVE":
         ai_flag = subtype.lower().startswith("ai flagged")
         if score >= SUSPICION_SCORE or ai_flag or (evidence and evidence[0][0] >= STRONG_EVIDENCE):
-            final = PUP
+            # suspicious is not "potentially unwanted": PUP is for software that does what it says but is unwanted
+            final = INCONCLUSIVE
             reason = "suspicious but not proven malicious (score {0}/100): {1}".format(score, top or subtype or "see the evidence")
         else:
             final = CLEAN

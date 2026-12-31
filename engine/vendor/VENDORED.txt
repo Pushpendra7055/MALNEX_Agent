@@ -164,3 +164,18 @@ Local changes:
   analysis/verdict.py: a PUP rule hit is "known_pup_code" evidence (weight of a PUP family hint), not decisive malware code;
     with no malware rule / family and no corroborated malware-specific behaviour the class is PUP/PUA "<malware_type> -
     <rule>" (score held in the PUP band). Dotted X.509 / ASN.1 OIDs (2.5.4.x, 2.5.29.x, 2.16.840.x) are not IP indicators.
+
+- 2026-12-31 (0.4.4: samples folder review - tampered signature, MinHook, side-loading)
+  analysis/pe_static.py: PeFacts.signature_status / signature_status_detail: when WinVerifyTrust does not verify an
+    embedded signature, signature_trust() (no revocation check) says why: invalid (modified after signing, bad digest),
+    revoked, untrusted (expired without timestamp, untrusted root ...).
+  analysis/verdict.py: an invalid or revoked signature is "masquerade" evidence (tampered_signature, +15); a signature
+    Windows did not verify is never a benign signal (it was -10 while "parsed, not cryptographically verified": a
+    trojanized DLL with a broken Csnewnight signature was credited for it).
+  analysis/verdict.py, analysis/triage.py: the process hollowing chain needs a write into another process
+    (HOLLOWING_WRITERS: WriteProcessMemory, NtWriteVirtualMemory, Nt/ZwUnmapViewOfSection); suspend / context / resume
+    alone is in-process hooking (MinHook's MH_*Hook thread freeze), noted, not scored as injection.
+  analysis/verdict.py: a "crypter_payload" static finding (engine.analysis.crypter_layout: decoy
+    import table + fixed-key encrypted blob) is the encrypted_payload behaviour, strong when unsigned.
+  analysis/justification.py: phrases for static:crypter_payload, static:decoy_imports, static:repeating_key_blob,
+    static:manual_map (engine.analysis.code_patterns: a dense run of 40+ API-pointer stores, none called).
