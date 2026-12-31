@@ -177,8 +177,8 @@ they are copied to `inbox\` and queued. The samples are never run.
   a bar (the AI's *turn i/n*) and its latest output lines; its button reads *Investigating… N s* until it ends. Pressing it
   again does not queue a second run: it says the investigation is already queued or running.
 - **Actions tab of a case:** AI investigation, UPX unpack, re-triage, and, behind the isolation gate, Speakeasy emulation
-  `[EMULATED]` and mal_unpack `[DYNAMIC]`. Each gated run needs the sample's full SHA-256 pasted as confirmation, and
-  mal_unpack also a VM snapshot; the tab shows what this host is missing.
+  `[EMULATED]` and mal_unpack `[DYNAMIC]`. Each gated run asks you to confirm the selected sample (its name and
+  SHA-256 are shown; the gate checks the SHA-256 again), and mal_unpack also a ticked VM snapshot; the tab shows what this host is missing.
 
 ## What you get
 
