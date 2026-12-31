@@ -81,7 +81,7 @@ def run(config: Dict[str, Any], case: Path, confirm_sha256: str, snapshot_confir
     """Runs the sample under mal_unpack on an isolated VM. Raises ``gate.GateRefused`` anywhere else."""
     case = Path(case)
     sample = case / "sample.bin"
-    gate.check(config, sample, confirm_sha256, dynamic=True, snapshot_confirmed=snapshot_confirmed).require()
+    passed = gate.check(config, sample, confirm_sha256, dynamic=True, snapshot_confirmed=snapshot_confirmed).require()
     work = Path(tempfile.mkdtemp(prefix="malnex_dynamic_"))
     try:
         target, out = work / "sample.exe", work / "out"
@@ -104,7 +104,12 @@ def run(config: Dict[str, Any], case: Path, confirm_sha256: str, snapshot_confir
                 shutil.copyfile(item["path"], saved)
                 saved.chmod(stat.S_IREAD)
             item["path"] = str(saved)
-        result.update({"status": status, "log": log, "next": "revert the VM snapshot"})
+        result.update({"status": status, "log": log, "next": "revert the VM snapshot", "tag": passed.tag})
+        if passed.warnings:   # the analyst ran it with the network up: the sample may have reached the network
+            result["network_up"] = list(passed.warnings)
+            result["next"] = "revert the VM snapshot now; the sample ran with the network up and may have contacted its servers"
+            for item in result["dumps"]:
+                item["tag"] = passed.tag
         (folder / "dynamic.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
         return result
     finally:

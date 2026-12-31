@@ -219,7 +219,10 @@ Supports PE (native and .NET), scripts, LNK, MSI, PDF, Office documents, archive
 - Sample content is **data, never instructions**. Text inside a sample that addresses an AI is reported as a finding.
 - AI evidence is checked by the engine and can **only raise** a verdict.
 - Emulation (Speakeasy, Unicorn) and `mal_unpack` are **off**, never installed by the setup, and run only on a VM that
-  passes an isolation check, after the analyst confirms for that sample.
+  passes an isolation check, after the analyst confirms for that sample. The network check can be waived only by the
+  analyst, at their own risk: `emulation.allow_network` / `dynamic.allow_network` = true in `config\pipeline.json` (off by
+  default; separate for each). The UI then marks the action NETWORK UP and results are tagged `[..., NETWORK UP]`; with
+  mal_unpack the sample can reach its servers and the network the VM is on.
 
 ## Sister project
 

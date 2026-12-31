@@ -7,7 +7,9 @@
 * the host name is in ``emulation.allowed_hosts``;
 * the firmware identifies a virtual machine;
 * no network adapter is up, except those named in ``emulation.host_only_adapters`` that have no gateway
-  (``require_host_only_network: false`` does not switch this off: §2 has no such exception);
+  (``require_host_only_network: false`` does not switch this off). The one exception is the analyst's own choice in
+  config\\pipeline.json: ``emulation.allow_network`` / ``dynamic.allow_network`` true runs it with the network up, at
+  their own risk; the result then carries ``network_up`` and its tag says NETWORK UP. Never set by malnex or an agent;
 * the analyst confirmed this very sample by its full SHA-256;
 * for a dynamic run, the analyst also confirmed that a revertible VM snapshot was taken.
 """
@@ -52,6 +54,13 @@ class GateResult:
     mode: str
     reasons: Tuple[str, ...]
     sample_sha256: str = ""
+    #: requirements the analyst waived in config (allow_network): the run goes ahead and its result says so
+    warnings: Tuple[str, ...] = ()
+
+    @property
+    def tag(self) -> str:
+        base = "[DYNAMIC]" if self.mode == "dynamic run" else "[EMULATED]"
+        return base[:-1] + ", NETWORK UP]" if self.warnings else base
 
     def require(self) -> "GateResult":
         if not self.allowed:
@@ -59,7 +68,8 @@ class GateResult:
         return self
 
     def to_dict(self) -> Dict[str, Any]:
-        return {"allowed": self.allowed, "mode": self.mode, "reasons": list(self.reasons), "sample": self.sample_sha256}
+        return {"allowed": self.allowed, "mode": self.mode, "reasons": list(self.reasons), "sample": self.sample_sha256,
+                "warnings": list(self.warnings)}
 
 
 def _firmware() -> Tuple[bool, str]:
@@ -125,23 +135,30 @@ def evaluate(config: Dict[str, Any], facts: HostFacts, sample_sha256: str, confi
         reasons.append("host {0!r} is not in emulation.allowed_hosts".format(facts.hostname))
     if facts.vm is not True:
         reasons.append("not a virtual machine ({0})".format(facts.vm_detail))
+    network: List[str] = []
     if facts.adapters_up is None:
-        reasons.append("network adapters could not be checked")
+        network.append("network adapters could not be checked")
     else:
         names = settings.get("host_only_adapters")
         host_only = {str(item).lower() for item in names} if isinstance(names, (list, tuple)) else set()
         for name, gateway in facts.adapters_up:
             if name.lower() not in host_only:
-                reasons.append("network adapter {0!r} is up and not listed in emulation.host_only_adapters".format(name))
+                network.append("network adapter {0!r} is up and not listed in emulation.host_only_adapters".format(name))
             elif gateway:
-                reasons.append("adapter {0!r} is listed as host-only but has a default gateway".format(name))
+                network.append("adapter {0!r} is listed as host-only but has a default gateway".format(name))
+    # the analyst's own waiver, per mode: emulation.allow_network does not open a dynamic run
+    waived = _section(config, "dynamic" if dynamic else "emulation").get("allow_network") is True
+    warnings = tuple("network up, allowed at the analyst's own risk ({0}.allow_network): {1}".format(
+        "dynamic" if dynamic else "emulation", item) for item in network) if waived else ()
+    if not waived:
+        reasons.extend(network)
     if not re.fullmatch(r"[0-9a-f]{64}", sample_sha256 or ""):
         reasons.append("the sample could not be hashed")
     elif not isinstance(confirm_sha256, str) or confirm_sha256.strip().lower() != sample_sha256:
         reasons.append("the analyst has not confirmed this sample (pass its full SHA-256)")
     if dynamic and snapshot_confirmed is not True:
         reasons.append("the analyst has not confirmed a revertible VM snapshot")
-    return GateResult(not reasons, mode, tuple(reasons), sample_sha256)
+    return GateResult(not reasons, mode, tuple(reasons), sample_sha256, warnings)
 
 
 def check(config: Dict[str, Any], sample: Path, confirm_sha256: str = "", dynamic: bool = False,

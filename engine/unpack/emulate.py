@@ -189,7 +189,7 @@ def module_command(case: Path, confirm_sha256: str, out: Path) -> List[str]:
 def module(config: Dict[str, Any], case: Path, confirm_sha256: str) -> Dict[str, Any]:
     """Emulate the whole module with Speakeasy in a bounded child process."""
     case = Path(case)
-    gate.check(config, case / "sample.bin", confirm_sha256).require()
+    passed = gate.check(config, case / "sample.bin", confirm_sha256).require()
     if not available()["speakeasy"]:
         return {"tag": TAG, "status": "unavailable: the speakeasy package is not installed"}
     folder = case / "emulated"
@@ -205,6 +205,8 @@ def module(config: Dict[str, Any], case: Path, confirm_sha256: str) -> Dict[str,
         status = "timed out after {0} s".format(MODULE_SECONDS)
     result = parse_report(json.loads(out.read_text(encoding="utf-8"))) if out.is_file() else {"tag": TAG}
     result["status"] = status
+    if passed.warnings:   # Speakeasy fakes network calls, but the analyst waived the isolation check: say so
+        result["tag"], result["network_up"] = passed.tag, list(passed.warnings)
     _record(case, "module.json", result)
     return result
 

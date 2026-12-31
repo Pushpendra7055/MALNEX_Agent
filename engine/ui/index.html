@@ -674,6 +674,7 @@ function providerOptions(selected) {
     .concat(gates.ai.providers.map((name) => `<option value="${esc(name)}"${name === selected ? " selected" : ""}>${esc(name)}</option>`)).join("");
 }
 function missing(list) { return list && list.length ? `<div class="miss">not on this host: ${list.map(esc).join("; ")}</div>` : ""; }
+function risk(list) { return list && list.length ? `<div class="miss" style="color:var(--rose2);font-weight:700">NETWORK UP &middot; allowed at your own risk in config\\pipeline.json (allow_network): the sample is not isolated</div>` : ""; }
 
 function renderActions(item, pane) {
   const gates = state.gates;
@@ -693,10 +694,10 @@ function renderActions(item, pane) {
       <p>Triage the case again: new decode recipes and unpacked images are picked up as child cases.</p>
       <button type="button" data-act="retriage">Re-triage</button></div>
     <div class="act danger"><h4><span class="tag lock">EMULATED</span>Speakeasy emulation</h4>
-      <p>Emulates the module (no real execution). Allowed only behind the isolation gate, for this one sample.</p>${missing(gates.emulation.missing)}
+      <p>Emulates the module (no real execution). Allowed only behind the isolation gate, for this one sample.</p>${missing(gates.emulation.missing)}${risk(gates.emulation.risk)}
       <button type="button" data-act="emulate"${gates.emulation.ready ? "" : " disabled"}>Emulate</button></div>
     <div class="act danger"><h4><span class="tag lock">DYNAMIC</span>Dynamic unpack (mal_unpack)</h4>
-      <p><b style="color:var(--rose2)">Runs the sample.</b> Isolated VM only, with a revertible snapshot; revert it afterwards.</p>${missing(gates.dynamic.missing)}
+      <p><b style="color:var(--rose2)">Runs the sample.</b> Isolated VM only, with a revertible snapshot; revert it afterwards.</p>${missing(gates.dynamic.missing)}${risk(gates.dynamic.risk)}
       <label><input type="checkbox" id="a_snap"> a revertible VM snapshot was taken</label>
       <button type="button" data-act="dynamic"${gates.dynamic.ready ? "" : " disabled"}>Run mal_unpack</button></div>
   </div><div class="hint">SHA-256 of this case: <span class="mono">${esc(item.sha256)}</span> &middot; actions run in the queue and can be cancelled there; Emulate and mal_unpack ask you to confirm this sample</div>${history}`;
@@ -712,9 +713,11 @@ function renderActions(item, pane) {
         if (kind === "dynamic" && !$("a_snap").checked) { say("tick \"a revertible VM snapshot was taken\" first: mal_unpack runs the sample", true); return; }
         const yes = await ask(kind === "emulate"
           ? { title: "Emulate this sample?", ok: "Emulate", cancel: "Cancel",
-              text: "Speakeasy emulates the module: nothing runs on this machine. Results are tagged [EMULATED].", items: [item.name, item.sha256] }
+              text: "Speakeasy emulates the module: nothing runs on this machine. Results are tagged [EMULATED]." + ((gates.emulation.risk || []).length ? " The network is UP (allowed in config at your own risk)." : ""), items: [item.name, item.sha256] }
           : { title: "Run this sample with mal_unpack?", ok: "Run it", cancel: "Cancel", danger: true,
-              text: "mal_unpack RUNS the sample on this VM. Keep the network off and revert the snapshot afterwards. Results are tagged [DYNAMIC].", items: [item.name, item.sha256] });
+              text: (gates.dynamic.risk || []).length
+                ? "mal_unpack RUNS the sample on this VM WITH THE NETWORK UP (dynamic.allow_network, your own risk): it can reach its servers and other machines on this network. Revert the snapshot right after. Results are tagged [DYNAMIC, NETWORK UP]."
+                : "mal_unpack RUNS the sample on this VM. Keep the network off and revert the snapshot afterwards. Results are tagged [DYNAMIC].", items: [item.name, item.sha256] });
         if (!yes) return;
         body.confirm = item.sha256;
         if (kind === "dynamic") body.snapshot = true;

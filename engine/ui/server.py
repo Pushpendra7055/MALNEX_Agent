@@ -503,16 +503,18 @@ class Gates:
         ai = config.get("ai") if isinstance(config.get("ai"), dict) else {}
         try:
             facts = gate.host_facts()
-            host = {name: [reason for reason in gate.evaluate(config, facts, "0" * 64, "0" * 64, dynamic,
-                                                              True).reasons]
-                    for name, dynamic in (("emulation", False), ("dynamic", True))}
+            results = {name: gate.evaluate(config, facts, "0" * 64, "0" * 64, dynamic, True)
+                       for name, dynamic in (("emulation", False), ("dynamic", True))}
+            host = {name: list(result.reasons) for name, result in results.items()}
+            waived = {name: list(result.warnings) for name, result in results.items()}
         except Exception as exc:
             host = {name: ["gate error: " + type(exc).__name__] for name in ("emulation", "dynamic")}
+            waived = {}
         value = {"ai": {"enabled": ai.get("enabled") is True, "provider": str(ai.get("provider") or ""),
                         "providers": list(AI_PROVIDERS)},
                  # host requirements only: the sample's SHA-256 and the snapshot are confirmed per job
-                 "emulation": {"ready": not host["emulation"], "missing": host["emulation"]},
-                 "dynamic": {"ready": not host["dynamic"], "missing": host["dynamic"]}}
+                 "emulation": {"ready": not host["emulation"], "missing": host["emulation"], "risk": waived.get("emulation", [])},
+                 "dynamic": {"ready": not host["dynamic"], "missing": host["dynamic"], "risk": waived.get("dynamic", [])}}
         with self._lock:
             self._value, self._stamp = value, time.time()
         return value

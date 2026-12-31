@@ -57,6 +57,7 @@
     "allowed_hosts": [],
     "host_only_adapters": [],
     "require_host_only_network": true,
+    "allow_network": false,
     "max_instructions": 5000000
   },
   "dynamic": {
@@ -64,6 +65,7 @@
     "mal_unpack32": "",
     "mal_unpack64": "",
     "timeout_ms": 20000,
+    "allow_network": false,
     "note": "RUNS the sample. Isolated VM snapshot only; requires emulation gate + analyst confirmation."
   },
   "yara": {
