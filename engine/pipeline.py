@@ -254,6 +254,36 @@ def _child(path: Path, name: str, cases_dir: Optional[Path], rescan: bool, chain
         return {"verdict": {}, "case": str(case), "error": "{0}: {1}".format(type(exc).__name__, str(exc)[:200])}
 
 
+_AI_FIELDS = ("ai_findings", "model_rationale", "model_evidence")
+_RAISED_FIELDS = ("classification", "subtype", "confidence", "score", "band", "band_label", "family_hints", "headline",
+                  "decided_by", "ai_raised")
+
+
+def _keep_ai(case: Path, verdict: Dict[str, Any]) -> Dict[str, Any]:
+    """A re-triage rewrites verdict.json from the local engine: keep what an earlier AI investigation of this same
+    sample added (its findings, checked against the case when they came in). Its raise still only raises: it is kept
+    while the new local verdict is lower, and dropped once the engine reaches the same class on its own."""
+    from ida_ai_malware_analyst_plugin.analysis.ai_verdict import _RANK
+
+    try:
+        old = json.loads((case / "verdict.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return verdict
+    if not old.get("ai_findings"):
+        return verdict
+    for key in _AI_FIELDS:
+        if old.get(key) and not verdict.get(key):
+            verdict[key] = old[key]
+    if old.get("ai_raised") and _RANK.get(str(old.get("classification")), 0) > _RANK.get(str(verdict.get("classification")), 0):
+        verdict["local_verdict"] = {key: verdict.get(key) for key in ("classification", "subtype", "confidence", "score", "band")}
+        verdict.update({key: old.get(key) for key in _RAISED_FIELDS if key in old})
+    elif old.get("ai_refined") and old.get("classification") == verdict.get("classification") and old.get("subtype"):
+        verdict["local_verdict"] = {key: verdict.get(key) for key in ("classification", "subtype", "confidence", "score", "band")}
+        verdict.update(subtype=old["subtype"], ai_refined=True)
+    verdict["notes"] = list(verdict.get("notes") or []) + ["AI findings of an earlier investigation kept (ai.json)"]
+    return verdict
+
+
 def _finish(config: Dict[str, Any], case: Path, verdict: Dict[str, Any], facts: Dict[str, Any], text: str,
             chain: Tuple[str, ...]) -> Dict[str, Any]:
     """Final class, files, the optional AI step, and the report. Shared by the PE and non-PE routes."""
@@ -261,11 +291,14 @@ def _finish(config: Dict[str, Any], case: Path, verdict: Dict[str, Any], facts: 
     from engine.report import writer
 
     plain = _jsonable(facts)
-    verdict = final_verdict.finalize(dict(_jsonable(verdict), engine=__version__, engine_build=engine_build(),
-                                          inputs=analysis_inputs(config)), plain)
+    verdict = dict(_jsonable(verdict), engine=__version__, engine_build=engine_build(), inputs=analysis_inputs(config))
+    verdict = final_verdict.finalize(_keep_ai(case, verdict), plain)
     _write(case / "facts.json", plain)
     _write(case / "verdict.json", verdict)
-    if config.get("ai", {}).get("enabled") is True and not chain:
+    earlier_ai = bool(verdict.get("ai_findings")) and (case / "ai.json").is_file()
+    if earlier_ai:   # a re-triage keeps the earlier investigation: Investigate with AI runs a new one on purpose
+        pass
+    elif config.get("ai", {}).get("enabled") is True and not chain:
         from engine.ai import session
 
         try:

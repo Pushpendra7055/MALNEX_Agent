@@ -40,15 +40,58 @@ def _read(path: Path) -> dict:
 
 
 def retriage(case: Path) -> dict:
-    """run_triage.py on the case's own copy: the pipeline plans unpacked images as child cases."""
+    """run_triage.py --fresh on the case's own copy: every step runs again against today's rules, recipes and learned
+    data; only the Ghidra export (the code does not change) and unchanged child cases are reused. The reply says what
+    changed against the last analysis."""
+    import time
+
+    before = _read(case / "verdict.json")
+    old_hits = _hits(case)
+    started = time.monotonic()
+    print("[retriage] analysing again with the current rules (Ghidra export kept)", file=sys.stderr, flush=True)
     done = subprocess.run([sys.executable, "-I", str(ROOT / "run_triage.py"), str(case / "sample.bin"), "--fresh"],
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
     verdict = _read(case / "verdict.json")
+    try:
+        line = json.loads((done.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        line = {}
+    new_hits = _hits(case)
     children = [{key: item.get(key) for key in ("sha256", "how", "via", "classification", "subtype", "confidence")}
                 for item in verdict.get("children") or []]
-    return {"exit": done.returncode, "final": verdict.get("final") or verdict.get("classification"),
-            "subtype": verdict.get("subtype"), "confidence": verdict.get("confidence"), "children": children,
+    old_children = {item.get("sha256") for item in before.get("children") or []}
+    view = lambda value: "{0} {1} ({2}/100)".format(value.get("final") or value.get("classification"),
+                                                     value.get("subtype") or "", value.get("score"))
+    changes = []
+    if before.get("inputs") != verdict.get("inputs"):
+        changes.append("rules, learned data or engine changed since the last analysis")
+    if before.get("engine_build") != verdict.get("engine_build"):
+        changes.append("engine updated")
+    changes += ["new rule match: " + name for name in sorted(new_hits - old_hits)]
+    changes += ["rule no longer matches: " + name for name in sorted(old_hits - new_hits)]
+    changes += ["new child case: " + str(item.get("sha256"))[:16] for item in children if item.get("sha256") not in old_children]
+    if view(before) != view(verdict):
+        changes.append("verdict: {0} -> {1}".format(view(before), view(verdict)))
+    timings = line.get("timings") or {}
+    return {"exit": done.returncode, "reanalysed": not line.get("reused", False), "seconds": round(time.monotonic() - started, 1),
+            "final": verdict.get("final") or verdict.get("classification"),
+            "subtype": verdict.get("subtype"), "confidence": verdict.get("confidence"), "score": verdict.get("score"),
+            "before": view(before), "after": view(verdict),
+            "changes": changes or ["nothing changed: same rule matches, same verdict"],
+            "reused": ["Ghidra export (the sample's code is the same; Re-run Ghidra redoes it)"]
+                      + (["{0} unchanged child case(s)".format(len(children))] if children else []),
+            "steps": {key: value for key, value in timings.items() if isinstance(value, (int, float))},
+            "children": children,
             "error": "" if done.returncode == 0 else (done.stderr or done.stdout).strip()[-400:]}
+
+
+def _hits(case: Path) -> set:
+    """Names of the rules that matched the sample and its decoded layers (facts.json rule_scan / layers)."""
+    facts = _read(case / "facts.json")
+    names = {str(hit.get("rule") or hit.get("name")) for hit in (facts.get("rule_scan") or {}).get("hits") or [] if isinstance(hit, dict)}
+    verdict = _read(case / "verdict.json")
+    names |= {str(item.get("rule") or item) for item in verdict.get("family_rules") or [] if item}
+    return {name for name in names if name and name != "None"}
 
 
 def status(config: dict, case: Path) -> dict:

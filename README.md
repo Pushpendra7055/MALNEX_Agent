@@ -169,6 +169,10 @@ they are copied to `inbox\` and queued. The samples are never run.
 - **AI tab of a case:** the result of each AI investigation: the verdict before and after, the AI's findings with their
   tags and evidence, its rationale and every run (triggers, turns, errors). Summary updates by itself when a run ends; an
   existing report is rebuilt with the AI findings, and an older one says *made before the last AI run*.
+- **Re-triage (Actions tab):** always analyses again with the current rules, recipes and learned data; only the Ghidra
+  export (same code) and unchanged child cases are reused. Its result lists what changed: new or lost rule matches, new
+  child cases, the verdict before and after. An earlier AI investigation is kept (no new AI call); *Investigate with AI*
+  runs a new one, which replaces the last one's result.
 - **Live progress:** a queued or running action shows on the case's Actions tab as a card with its state, elapsed time,
   a bar (the AI's *turn i/n*) and its latest output lines; its button reads *Investigating… N s* until it ends. Pressing it
   again does not queue a second run: it says the investigation is already queued or running.

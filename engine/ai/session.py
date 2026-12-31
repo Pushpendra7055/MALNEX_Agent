@@ -12,6 +12,7 @@ data under an instruction to treat it so; text in the sample that addresses an A
 from __future__ import annotations
 
 import dataclasses
+import copy
 import json
 import re
 import time
@@ -339,6 +340,18 @@ def _step(text: str) -> None:
     print("[AI] " + text, file=sys.stderr, flush=True)
 
 
+def _reset_ai(value: Dict[str, Any]) -> None:
+    """Back to the local engine's verdict: what an earlier AI run raised or refined, and its findings, are taken out."""
+    local = value.pop("local_verdict", None)
+    if isinstance(local, dict) and (value.get("ai_raised") or value.get("ai_refined")):
+        value.update({key: item for key, item in local.items() if item is not None})
+        if value.get("ai_raised"):
+            value["decided_by"] = "local"
+    for key in ("ai_findings", "model_rationale", "model_evidence", "ai_refined"):
+        value.pop(key, None)
+    value["ai_raised"] = False
+
+
 def investigate(config: Dict[str, Any], case: Path, provider: Any = None, analyst_request: bool = False,
                 data: Optional[CaseData] = None, provider_override: str = "") -> Dict[str, Any]:
     """Run the AI on a triggered case. Stops at a raise, at the turn limit or when the token budget is spent."""
@@ -352,6 +365,8 @@ def investigate(config: Dict[str, Any], case: Path, provider: Any = None, analys
     _step("triggers: " + "; ".join(str(item) for item in reasons)[:300])
     if settings.get("may_raise_verdict", True) is not True:
         return {"ran": False, "why": "ai.may_raise_verdict is off", "triggers": reasons}
+    earlier = copy.deepcopy(data.verdict)
+    _reset_ai(data.verdict)     # a new investigation replaces the last one (kept below if this one gets no reply)
     inner = provider if provider is not None else build_provider(config, provider_override)
     _step("provider: {0}".format(provider_name(config, provider_override) if provider is None else type(inner).__name__))
     budget = TokenBudget(int(settings.get("token_budget", 600000)))
@@ -383,6 +398,9 @@ def investigate(config: Dict[str, Any], case: Path, provider: Any = None, analys
         if outcome["raised"]:
             stopped = "verdict raised"
             break
+    if not any("error" not in item for item in outcomes) and earlier.get("ai_findings"):
+        data.verdict = earlier      # no usable reply: the earlier investigation's result stays
+        _step("no usable reply: the earlier AI result is kept")
     injected = ai_directed_text([text for _a, text in data.ai_facts.strings] + list(data.ai_facts.decoded))
     if injected:
         data.verdict["ai_directed_text"] = injected
