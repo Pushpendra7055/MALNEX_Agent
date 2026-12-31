@@ -60,6 +60,7 @@
     "host_only_adapters": [],
     "require_host_only_network": true,
     "allow_network": false,
+    "auto_unpack": false,
     "max_instructions": 5000000
   },
   "dynamic": {

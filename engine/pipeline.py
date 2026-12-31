@@ -216,6 +216,9 @@ def analysis_inputs(config: Dict[str, Any]) -> str:
     import hashlib
 
     digest = hashlib.sha256(engine_build().encode("ascii"))
+    emulation = config.get("emulation") if isinstance(config.get("emulation"), dict) else {}
+    if emulation.get("enabled") is True and emulation.get("auto_unpack") is True:   # packed files come out differently
+        digest.update(b"emulated-unpack\0")
     files = list(yara_scan.rule_files(config))
     for folder in sorted({item.parent for item in files}):
         files += [folder / "disabled.txt", folder / "features.json"]
@@ -277,10 +280,95 @@ def _unpacked_image(case: Path, unpacked: Dict[str, Any]) -> Optional[Path]:
 
     if not unpacked or not str(unpacked.get("status") or "").startswith("unpacked"):
         return None
+    method = "emulated" if unpacked.get("method") == "emulated" else "upx"
     entry = unpacked.get("unpacked") or next((item for item in reversed(static_unpack.load_index(case))
-                                              if item.get("method") == "upx"), None)
+                                              if item.get("method") == method), None)
     path = Path(entry.get("path") or Path(case) / static_unpack.FOLDER / str(entry.get("file") or "")) if entry else None
     return path if path is not None and path.is_file() else None
+
+
+def _emulated_unpack(config: Dict[str, Any], case: Path, unpacked: Dict[str, Any], chain: Tuple[str, ...]) -> Dict[str, Any]:
+    """The emulated unpack of a known packer ({} when none applies). Never raises."""
+    from engine.unpack import emu_unpack
+
+    from engine.unpack import static_unpack
+
+    if any(str(item.get("sha256")) == case.name for parent in chain
+           for item in static_unpack.load_index(case.parent / parent)):
+        return {}   # this file is the unpacked image of its parent: never emulate the program itself
+    try:
+        data = (case / "sample.bin").read_bytes()
+        packer = "UPX" if unpacked.get("packer") == "UPX" else emu_unpack.known_packer(data)
+        if not packer:
+            return {}
+        result = emu_unpack.auto(config, case, packer)
+    except Exception as exc:   # never stops the triage
+        return {"status": "error: {0}: {1}".format(type(exc).__name__, str(exc)[:200]), "method": "emulated"}
+    result["method"] = "emulated"
+    if unpacked.get("status") and packer == "UPX":
+        result["static"] = unpacked.get("status")
+    return result
+
+
+#: a packed file with more appended data than this is analysed itself too: the overlay is not in the unpacked image
+MAX_WRAPPER_OVERLAY = 512
+
+
+def _overlay_size(path: Path) -> int:
+    import pefile
+
+    try:
+        pe = pefile.PE(str(path), fast_load=True)
+        start = pe.get_overlay_data_start_offset()
+        return 0 if start is None else max(0, path.stat().st_size - start)
+    except Exception:
+        return MAX_WRAPPER_OVERLAY + 1   # unsure: analyse it
+
+
+def _child_decides(early: List[Dict[str, Any]]) -> bool:
+    return any(item.get("how") == "unpacked" and item.get("classification") and not item.get("error") for item in early)
+
+
+def _packed_wrapper(config: Dict[str, Any], case: Path, copy: Path, original: str, hashes: Dict[str, Any],
+                    extras: Any, unpacked: Dict[str, Any], early: List[Dict[str, Any]], timings: Dict[str, Any],
+                    chain: Tuple[str, ...]) -> Dict[str, Any]:
+    """The verdict of a packed file whose unpacked program is a child case: the child's, with the parent's rule hits."""
+    started = time.monotonic()
+    rules = yara_scan.scan(config, copy)
+    timings["signatures"] = round(time.monotonic() - started, 2)
+    child = next(item for item in early if item.get("how") == "unpacked" and item.get("classification"))
+    try:
+        shown = json.loads((Path(str(child.get("case"))) / "verdict.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        shown = {}
+    emulated = unpacked.get("method") == "emulated"
+    tag = str(unpacked.get("tag") or "[EMULATED]") if emulated else ""
+    how = "{0}{1}".format(unpacked.get("packer") or "packer", " stub emulated " + tag if emulated else " unpacked statically")
+    keys = ("classification", "subtype", "confidence", "score", "band", "band_label", "family_hints", "evidence",
+            "confidence_factors", "language", "hidden_indicators", "final_payloads", "fingerprint_matches")
+    verdict = {key: shown[key] for key in keys if key in shown}
+    verdict.update({key: child[key] for key in ("classification", "subtype", "confidence", "score") if child.get(key)})
+    verdict.update(
+        headline="Packed with {0}: the verdict is the unpacked program's (child case {1})".format(
+            unpacked.get("packer") or "a packer", str(child.get("sha256") or "")[:12]),
+        family_rules=[{"rule": hit.rule, "family": hit.family, "source": hit.source, "user": hit.user, "functions": []}
+                      for hit in rules.hits],
+        decided_by="unpacked child", ai_raised=False, children=early, static_unpack=unpacked,
+        yara={"status": "skipped", "reason": "the packed file is not analysed: the rule belongs to the unpacked child case"},
+        notes=["{0}; the packed file was not analysed further (its program is the child case)".format(how)])
+    if emulated:
+        verdict["emulated_unpack"] = {key: unpacked.get(key) for key in (
+            "tag", "packer", "oep_rva", "oep_section", "entry_section", "imports", "instructions", "static")}
+    facts = {"engine": __version__, "original_path": original, "hashes": hashes, "route": "packed-wrapper",
+             "pe_extras": extras, "packing": {"packer": unpacked.get("packer"), "unpacked": how,
+                                              "image": (unpacked.get("unpacked") or {}).get("file", "")},
+             "rule_scan": rules, "timings": timings}
+    text = "{0}\n\n{1}\n  unpacked program: child case {2} ({3} {4})".format(
+        verdict["headline"], verdict["notes"][0], child.get("sha256"), child.get("classification"), child.get("subtype", ""))
+    for hit in rules.hits:
+        text += "\n  rule on the packed file: {0} ({1})".format(hit.rule, hit.source)
+    verdict = _finish(config, case, verdict, facts, text, chain)
+    return {"case": str(case), "route": "packed-wrapper", "verdict": verdict, "timings": timings}
 
 
 def _keep_ai(case: Path, verdict: Dict[str, Any]) -> Dict[str, Any]:
@@ -450,12 +538,21 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
     unpacked = timed("static_unpack", lambda: static_unpack.auto(config, case)) if hashes["is_pe"] else {}
     early: List[Dict[str, Any]] = []
     image = _unpacked_image(case, unpacked)
+    if image is None and hashes["is_pe"]:
+        # another known packer, or UPX that upx -d refused: emulate only its stub up to the original entry point
+        # ([EMULATED], behind the gate, with the analyst's standing consent emulation.auto_unpack)
+        unpacked = timed("emulated_unpack", lambda: _emulated_unpack(config, case, unpacked, chain)) or unpacked
+        image = _unpacked_image(case, unpacked)
     if image is not None and children.depth_of(chain + (case.name,))[1]:
         def unpacked_first() -> None:
             done = _child(image, image.name, cases_dir, rescan, chain + (case.name,))
             early.append(dict(children.child_record(case, image, done), error=done.get("error", "")))
 
         timed("unpacked_first", unpacked_first)
+    if _child_decides(early) and _overlay_size(copy) <= MAX_WRAPPER_OVERLAY:
+        # the unpacked program was analysed in full: the packed file is that program plus its packer stub, so it is
+        # not analysed again (no Ghidra on the stub); only when the unpack fails is the packed file analysed itself
+        return _packed_wrapper(config, case, copy, original, hashes, extras, unpacked, early, timings, chain)
     rules = timed("signatures", lambda: yara_scan.scan(config, copy))
     known = {hit.family for hit in rules.hits}
     pe = parse_pe_file(str(copy)) if hashes["is_pe"] else None

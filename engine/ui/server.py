@@ -593,7 +593,9 @@ class Settings:
         sections = {name: config.get(name) if isinstance(config.get(name), dict) else {} for name in ("emulation", "dynamic")}
         return {"enabled": ai.get("enabled") is True, "provider": active,
                 "model": str(models.get(active) or (ai.get("model") or "")), "providers": rows,
-                "allow_network": {name: section.get("allow_network") is True for name, section in sections.items()}}
+                "allow_network": {name: section.get("allow_network") is True for name, section in sections.items()},
+                "auto_unpack": sections["emulation"].get("auto_unpack") is True,
+                "emulation_enabled": sections["emulation"].get("enabled") is True}
 
     def save(self, values: Dict[str, Any]) -> Dict[str, Any]:
         """Write the AI choices into config\\pipeline.json (the PC's own settings file; the other keys are kept)."""
@@ -610,6 +612,10 @@ class Settings:
                 section = data.get(name) if isinstance(data.get(name), dict) else {}
                 section["allow_network"] = values[key] is True
                 data[name] = section
+        if "auto_unpack" in values:   # standing consent: emulate known packer stubs to the OEP in every triage
+            section = data.get("emulation") if isinstance(data.get("emulation"), dict) else {}
+            section["auto_unpack"] = values["auto_unpack"] is True
+            data["emulation"] = section
         ai = data.get("ai") if isinstance(data.get("ai"), dict) else {}
         if "enabled" in values:
             ai["enabled"] = values["enabled"] is True
@@ -832,7 +838,7 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int],
             elif path == "/api/settings":
                 try:
                     self._json(settings.save({key: body[key] for key in ("enabled", "provider", "model", "emulation_allow_network",
-                                                                         "dynamic_allow_network") if key in body}))
+                                                                         "dynamic_allow_network", "auto_unpack") if key in body}))
                 except ValueError as exc:
                     self._json({"error": str(exc)}, 400)
             elif path == "/api/signin":

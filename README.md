@@ -181,8 +181,11 @@ they are copied to `inbox\` and queued. The samples are never run.
   asks for a static decode recipe. The engine runs it on the sample's own bytes and keeps it only if the output is a real
   layer (PE, shellcode, archive, text); the case is then triaged again and the layer becomes a child case. The AI tab
   lists each recipe and what the engine made of it (`ai.recipe_turn: false` turns this off).
-- **Static unpacking is part of every triage:** UPX first (the unpacked program is analysed before the packed file and
-  gives it its verdict), layer peeling with known keys, carving, the case's and the learned decode
+- **Unpacking is part of every triage:** UPX first, statically. Other known packers (ASPack, MPRESS, PECompact, NsPack,
+  Petite, ...), and UPX that `upx -d` refuses, are unpacked by emulating only the packer stub up to the original entry
+  point `[EMULATED]`: Settings → *Unpack known packers by emulation* (`emulation.auto_unpack`), on a host that passes
+  the isolation gate. The unpacked program is analysed first. The packed file takes its verdict and is not analysed
+  itself; only when unpacking fails is the packed file analysed as it is. Also: layer peeling with known keys, carving, the case's and the learned decode
   recipes, and de4dot run on their own; what they recover becomes a child case (Children tab). There is no button for them.
 - **Actions tab of a case:** AI investigation, re-triage, and, behind the isolation gate, Speakeasy emulation
   `[EMULATED]` and mal_unpack `[DYNAMIC]`. Each gated run asks you to confirm the selected sample (its name and
