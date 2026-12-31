@@ -86,11 +86,13 @@ def _build_rule(config: Dict[str, Any], triage: Any, copy: Path, case: Path, dot
         return {"status": "skipped", "verification": "verdict is not MALWARE" + note}
     if not config.get("yara", {}).get("auto_build", True):
         return {"status": "skipped", "verification": "yara.auto_build is off"}
-    own = [hit.rule for hit in tuple(triage.outcome.rule_scan.hits) + tuple(unpack.rule_hits) if hit.user]
+    # covered only when an analyst rule matches the file itself: a rule that matches a decoded layer (an encrypted or
+    # compressed payload) never fires on the file as it lies on disk, so the outer file still gets its own rule
+    own = [hit for hit in triage.outcome.rule_scan.hits if hit.user]
     if own:
-        source = next((hit.source for hit in tuple(triage.outcome.rule_scan.hits) + tuple(unpack.rule_hits) if hit.rule == own[0]), "")
-        return {"status": "covered", "rule": own[0], "verification": "already covered by {0} in {1}: no new rule written".format(
-            own[0], source or "the analyst's rules")}
+        return {"status": "covered", "rule": own[0].rule, "verification": "already covered by {0} in {1}: no new rule written".format(
+            own[0].rule, own[0].source or "the analyst's rules")}
+    inner = sorted({hit.rule for hit in unpack.rule_hits if hit.user})
     try:
         local = dataclasses.replace(triage.outcome.verdict, **{
             key: verdict[key] for key in ("classification", "subtype", "confidence")})
@@ -100,6 +102,10 @@ def _build_rule(config: Dict[str, Any], triage: Any, copy: Path, case: Path, dot
         summary = builder.write_case(case, result)
     except Exception as exc:
         return {"status": "error", "verification": "{0}: {1}".format(type(exc).__name__, str(exc)[:200])}
+    if inner:   # the outer layer's rule; the payload has its own
+        summary["payload_rules"] = inner
+        summary["verification"] = "{0} (outer file; its decoded payload matches {1})".format(
+            summary.get("verification", ""), ", ".join(inner[:3])).strip()
     return _save_rule(config, case, summary)
 
 
