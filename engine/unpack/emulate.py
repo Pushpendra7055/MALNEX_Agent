@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.util
+import inspect
 import json
 import stat
 import subprocess
@@ -161,7 +162,28 @@ def parse_report(report: Dict[str, Any]) -> Dict[str, Any]:
     """Speakeasy report -> API calls, strings, network and file indicators, all bounded and tagged."""
     calls: List[Dict[str, Any]] = []
     network, files, errors = [], [], []
-    for entry in report.get("entry_points") or []:
+    registry: List[Dict[str, Any]] = []
+    processes: List[Dict[str, Any]] = []
+    for run in report.get("runs") or []:   # speakeasy 2.x: one event list per run (entry point, TLS, export, child)
+        if not isinstance(run, dict):
+            continue
+        for event in run.get("events") or []:
+            kind = str(event.get("event") or "")
+            if kind == "api" and len(calls) < 5000:
+                calls.append({"pc": (event.get("pos") or {}).get("pc"), "api": event.get("api_name"),
+                              "args": [str(a.get("display", a.get("value")) if isinstance(a, dict) else a)[:200] for a in event.get("args") or []],
+                              "ret": event.get("return_value"), "run": run.get("type")})
+            elif kind.startswith("net_"):
+                network.append({key: str(value)[:300] for key, value in event.items() if key != "pos"})
+            elif kind.startswith(("file_", "directory_")):
+                files.append({"event": kind, "path": str(event.get("path") or event.get("name") or "")[:300]})
+            elif kind.startswith("reg_"):
+                registry.append({key: str(value)[:300] for key, value in event.items() if key != "pos"})
+            elif kind in ("process_create", "thread_inject"):
+                processes.append({key: str(value)[:300] for key, value in event.items() if key != "pos"})
+        if run.get("error"):
+            errors.append(str(run["error"])[:500])
+    for entry in report.get("entry_points") or []:   # speakeasy 1.x
         if not isinstance(entry, dict):
             continue
         for api in entry.get("apis") or []:
@@ -179,7 +201,7 @@ def parse_report(report: Dict[str, Any]) -> Dict[str, Any]:
     memory = strings.get("in_memory") or {} if isinstance(strings, dict) else {}
     found = [str(item)[:300] for key in ("ansi", "unicode") for item in memory.get(key) or []]
     return {"tag": TAG, "api_calls": calls, "network": network[:500], "files": files[:500], "errors": errors[:50],
-            "strings_in_memory": found[:2000]}
+            "registry": registry[:500], "processes": processes[:200], "strings_in_memory": found[:2000]}
 
 
 def module_command(case: Path, confirm_sha256: str, out: Path) -> List[str]:
@@ -222,18 +244,26 @@ def _worker() -> int:
     gate.check(config, sample, options.confirm).require()
     from speakeasy import Speakeasy
 
-    emulator = Speakeasy()
+    two = "auto_mount" in inspect.signature(Speakeasy.__init__).parameters
+    # 2.x: no host folder is mounted into the emulated file system (loading from bytes mounts none either)
+    emulator = Speakeasy(auto_mount=False) if two else Speakeasy()
     count, limit = [0], _limit(config)
 
-    def tick(emu, _address, _size, _ctx):
+    def tick(emu, _address, _size, *_ctx):   # 1.x passes a context, 2.x does not
         count[0] += 1
         if count[0] >= limit:
             emu.stop()
 
     loaded = emulator.load_module(data=sample.read_bytes())
     emulator.add_code_hook(tick)
-    emulator.run_module(loaded, all_entrypoints=True)
-    Path(options.out).write_text(json.dumps(emulator.get_report(), default=str), encoding="utf-8")
+    if "all_entrypoints" in inspect.signature(emulator.run_module).parameters:
+        emulator.run_module(loaded, all_entrypoints=True)
+    else:   # 2.x runs the entry point, TLS callbacks and exports (runs.exports, on by default)
+        emulator.run_module(loaded)
+    report = emulator.get_report()
+    if hasattr(report, "model_dump"):   # 2.x: a Pydantic model
+        report = report.model_dump(mode="json")
+    Path(options.out).write_text(json.dumps(report, default=str), encoding="utf-8")
     return 0
 
 

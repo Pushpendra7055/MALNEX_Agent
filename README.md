@@ -223,6 +223,8 @@ Supports PE (native and .NET), scripts, LNK, MSI, PDF, Office documents, archive
   analyst, at their own risk: `emulation.allow_network` / `dynamic.allow_network` = true in `config\pipeline.json`, or
   the two *network up* switches in the UI's Settings (off by default; separate for each). The UI then marks the action NETWORK UP and results are tagged `[..., NETWORK UP]`; with
   mal_unpack the sample can reach its servers and the network the VM is on.
+  To use emulation, install Speakeasy into the venv yourself (tested with 2.2.0; 1.x works too):
+  `.venv\Scripts\python.exe -m pip install speakeasy-emulator==2.2.0`.
 
 ## Sister project
 
