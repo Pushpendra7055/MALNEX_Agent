@@ -122,6 +122,13 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
     evidence = sorted((item for item in weights(verdict.get("evidence")) if item[0] > 0), key=lambda item: -item[0])
     top = "; ".join(text for _weight, text in evidence[:2])
     subtype = str(verdict.get("subtype") or "")
+    dual = _dual_use(verdict, label, score)
+    if dual:
+        # a hacktool / red-team tool / game cheat / keygen is a dual-use PUP; it stays MALWARE only when it drops or
+        # carries malware, or does harm no tool needs (ransomware, file infection, implant / C2 ...)
+        out["dual_use"] = {"engine_class": label, "engine_subtype": subtype}
+        label, subtype = "PUP/PUA", dual
+        out.update(classification="PUP/PUA", subtype=dual)
     patterns = dict(facts.get("learned") or {})
     patterns.update({k: v for k, v in (facts.get("code_patterns") or {}).items() if v})
     if label == "MALWARE" and patterns.get("subtype") and (not subtype or subtype.startswith(("Loader", "Generic"))):
@@ -153,6 +160,12 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
         reason = _launcher(evidence)[len("companion script launcher: "):]
         warnings.insert(0, "not clean: this file only starts a script; the verdict belongs to that script")
         step = "find the script next to the program and triage it (malnex triage <script>)"
+    elif label == "LEGITIMATE" and _decided(verdict, evidence, strict=True) and score >= NOT_CLEAN_SCORE:
+        # not clean: the engine's own evidence shows malware-only or unwanted behaviour, only too little of it
+        final, reason, chain = _decided(verdict, evidence, strict=True)
+        warnings.insert(0, "the local score is low ({0}/100) but the evidence shows {1}: not clean".format(score, chain))
+        out["confidence"] = 60
+        step = "contain the file; confirm with the AI investigation" if final == MALWARE else "decide by policy: allow only where the tool is wanted"
     elif label == "LEGITIMATE":
         final = CLEAN
         reason = "no malicious or unwanted behaviour in the code that was read"
@@ -234,15 +247,54 @@ MALICIOUS_PAIRS = ({"persistence", "network"}, {"persistence", "download_execute
                    {"surveillance", "network"}, {"privilege", "persistence"}, {"anti_debug", "network", "persistence"},
                    {"encrypted_payload", "persistence"}, {"side_loading", "encrypted_payload"})
 PUP_PREFIX = "pup_"
+#: behaviour no legitimate program has: a LEGITIMATE file with it (score >= NOT_CLEAN_SCORE) is not clean
+HARM_ONLY = frozenset({"credential_theft", "keylogging", "ransomware", "crypto_clipper", "file_infector", "usb_worm",
+                       "raw_ip_downloader", "packed_dropper"})
+NOT_CLEAN_SCORE = 20
+#: a dual-use tool stays MALWARE with any of these (harm no tool needs, an implant, a dropper of something else)
+TOOL_HARM = frozenset({"ransomware", "file_infector", "usb_worm", "crypto_clipper", "packed_dropper", "raw_ip_downloader",
+                       "c2", "remote_control", "keylogging", "crypto_mining", "known_family_code"})
+_DUAL = re.compile(r"hack ?tool|hktl|red.?team|pentest|offensive|game ?cheat|cheat|trainer|keygen|crack|patcher|"
+                   r"mimikatz|rubeus|certify|sharphound|seatbelt|lazagne|nirsoft|psexec|netcat|nmap|metasploit", re.I)
 
 
-def _decided(verdict: Dict[str, Any], evidence: List[tuple]) -> Optional[tuple]:
-    """(final, reason, what decided it) for a SUSPICIOUS file from its behaviour categories, or None (nothing fits)."""
+def _dual_use(verdict: Dict[str, Any], label: str, score: int) -> str:
+    """The PUP subtype of a hacktool / red-team tool / game cheat / keygen, or "" (not one, or it does real harm)."""
+    cats = {str(item) for item in verdict.get("categories") or ()}
+    subtype = str(verdict.get("subtype") or "")
+    hints = [str(item) for item in verdict.get("family_hints") or ()]
+    rules = ["{0} {1}".format(item.get("rule"), item.get("family")) for item in verdict.get("family_rules") or ()
+             if isinstance(item, dict)]
+    named = next((text for text in [subtype] + hints + rules if _DUAL.search(text)), "")
+    if not (named or "hacktool" in cats):
+        return ""
+    if label == "LEGITIMATE" and score < NOT_CLEAN_SCORE:
+        return ""
+    if label not in ("MALWARE", "SUSPICIOUS-INCONCLUSIVE", "LEGITIMATE") or cats & TOOL_HARM:
+        return ""
+    if any(not _DUAL.search(text) for text in rules):
+        return ""   # a malware family rule matches too
+    if any(str(item.get("classification") or "").upper() == "MALWARE" for item in verdict.get("children") or ()
+           if isinstance(item, dict)):
+        return ""   # it drops or carries malware: the tool is the dropper
+    low = " ".join([subtype] + hints + rules).lower()
+    kind = ("GameCheat" if "cheat" in low or "trainer" in low else "Keygen" if "keygen" in low or "crack" in low or "patch" in low
+            else "RedTeam" if any(word in low for word in ("red", "pentest", "offensive", "mimikatz", "rubeus", "certify",
+                                                          "sharphound", "seatbelt", "metasploit")) else "Generic")
+    family = next((str(item.get("family")) for item in verdict.get("family_rules") or () if isinstance(item, dict) and item.get("family")), "")
+    detail = family or (subtype if subtype and not subtype.startswith("PUP/") and "Payload" not in subtype
+                        and not _DUAL.search(subtype) else "")
+    return "PUP/HackTool-{0} (dual-use){1}".format(kind, " - " + detail if detail else "")
+
+
+def _decided(verdict: Dict[str, Any], evidence: List[tuple], strict: bool = False) -> Optional[tuple]:
+    """(final, reason, what decided it) for a SUSPICIOUS file from its behaviour categories, or None (nothing fits).
+    ``strict`` (a file the engine called LEGITIMATE): only behaviour no legitimate program has, and PUP behaviour."""
     cats = {str(item) for item in verdict.get("categories") or ()}
     top = "; ".join(text for _weight, text in evidence[:3])
     subtype = str(verdict.get("subtype") or "")
-    alone = sorted(cats & MALICIOUS_ALONE)
-    pair = next((sorted(item) for item in MALICIOUS_PAIRS if item <= cats), None)
+    alone = sorted(cats & (HARM_ONLY if strict else MALICIOUS_ALONE))
+    pair = None if strict else next((sorted(item) for item in MALICIOUS_PAIRS if item <= cats), None)
     if alone or pair:
         chain = ", ".join(alone or pair)
         return MALWARE, "{0}{1} (behaviour: {2})".format(subtype + ": " if subtype and subtype != "Payload not visible" else "",

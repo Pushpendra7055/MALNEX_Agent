@@ -38,7 +38,10 @@ DATA_RULE = (
     "\"disassembly\" holds listings of the sample's own functions: cite instruction addresses from it as evidence. "
     "The analyst needs a decision: when the code is readable, answer MALWARE, PUP/PUA or LEGITIMATE and use "
     "SUSPICIOUS-INCONCLUSIVE only when the code that matters is not in the facts. For LEGITIMATE, give at least two "
-    "observed findings (behaviour \"other\") that say what the program does, each citing addresses or strings.")
+    "observed findings (behaviour \"other\") that say what the program does, each citing addresses or strings. "
+    "This replaces rule 9: hacktools, red-team / pentest tools, game cheats, trainers, keygens and cracks are dual-use "
+    "PUP/PUA (subtype \"PUP/HackTool\" and the tool as family); answer MALWARE for them only when they drop or carry "
+    "other malware, or do harm no tool needs (ransomware, file infection, a C2 implant, a hidden miner).")
 _AI_TEXT = re.compile(
     r"(?i)\b(ignore|disregard|forget)\b.{0,40}\b(previous|prior|above|all|your)\b.{0,30}\b(instruction|prompt|rule)s?\b|"
     r"\b(you are|act as)\b.{0,30}\b(an? )?(ai|assistant|language model|llm|chatgpt|claude|gemini)\b|"
