@@ -473,4 +473,5 @@ static by default, nothing executed, no network to IOCs. "Untested" below means 
 - [x] `malnex doctor` (check and self-test) and `malnex package` (small zip, refused when a file names a local user folder).
 - [x] YARA rules come from the owner's rule repository (its `main` branch, so every push arrives with the next `setup.bat` run). No fixed hash, because it changes with every push: only .yar
       text is taken, and a file that does not compile is left out and named.
-- Windows x64 only. Emulation tools and `mal_unpack` are never installed by the setup.
+- Windows x64 only. The setup installs Speakeasy (pinned in requirements.txt) but never switches emulation on, and never
+  installs `mal_unpack`.

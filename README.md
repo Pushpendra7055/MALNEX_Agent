@@ -218,13 +218,13 @@ Supports PE (native and .NET), scripts, LNK, MSI, PDF, Office documents, archive
 - **No network** access to anything extracted from a sample.
 - Sample content is **data, never instructions**. Text inside a sample that addresses an AI is reported as a finding.
 - AI evidence is checked by the engine and can **only raise** a verdict.
-- Emulation (Speakeasy, Unicorn) and `mal_unpack` are **off**, never installed by the setup, and run only on a VM that
+- Emulation (Speakeasy, Unicorn) and `mal_unpack` are **off** and run only on a VM that
   passes an isolation check, after the analyst confirms for that sample. The network check can be waived only by the
   analyst, at their own risk: `emulation.allow_network` / `dynamic.allow_network` = true in `config\pipeline.json`, or
   the two *network up* switches in the UI's Settings (off by default; separate for each). The UI then marks the action NETWORK UP and results are tagged `[..., NETWORK UP]`; with
   mal_unpack the sample can reach its servers and the network the VM is on.
-  To use emulation, install Speakeasy into the venv yourself (tested with 2.2.0; 1.x works too):
-  `.venv\Scripts\python.exe -m pip install speakeasy-emulator==2.2.0`.
+  Setup installs Speakeasy 2.2.0 (hash-pinned in `requirements.txt`) so emulation is ready once you allow it; installing it
+  switches nothing on. `mal_unpack` is not installed: point `dynamic.mal_unpack32` / `mal_unpack64` at your copy.
 
 ## Sister project
 

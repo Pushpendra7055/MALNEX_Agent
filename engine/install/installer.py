@@ -2,7 +2,8 @@
 
 Everything goes into this folder: ``.venv`` (Python packages) and ``runtime\\`` (YARA, Ghidra, a JDK, the .NET runtime,
 7-Zip). Tools the PC already has are used instead of downloaded. Safe to run again: finished parts are skipped.
-No system-wide change, no administrator rights. Emulation, mal_unpack and the AI are never installed or switched on.
+No system-wide change, no administrator rights. Speakeasy is installed (requirements.txt) but emulation stays off;
+mal_unpack is never installed, and emulation, dynamic runs and the AI are never switched on.
 """
 
 from __future__ import annotations
@@ -199,7 +200,7 @@ def install_packages(options: argparse.Namespace) -> str:
     python = toolpaths.VENV_PYTHON
     if installed(VENV, _requirements_mark()) and python.is_file():
         try:
-            if toolpaths.run_quiet([str(python), "-I", "-c", "import pefile, capstone, olefile, oletools, Crypto"]).returncode == 0:
+            if toolpaths.run_quiet([str(python), "-I", "-c", "import pefile, capstone, olefile, oletools, Crypto, speakeasy, lznt1"]).returncode == 0:
                 return "already installed in .venv"
         except (OSError, subprocess.SubprocessError):
             pass                          # the Python behind it is gone (folder moved): build it again
@@ -212,12 +213,29 @@ def install_packages(options: argparse.Namespace) -> str:
                "--only-binary=:all:", "-r", str(REQUIREMENTS)]
     if options.offline is not None:
         command += ["--no-index", "--find-links", str(options.offline / "wheels")]
-    say("packages", "installing the pinned Python packages (15 MB)")
+    say("packages", "installing the pinned Python packages (40 MB, Speakeasy included)")
     done = toolpaths.run_quiet(command, timeout=1200)
     if done.returncode:
         raise SetupError("pip failed: " + (done.stderr or done.stdout).strip()[-500:])
+    _install_lznt1(options)
     (VENV / MARKER).write_text(_requirements_mark(), encoding="utf-8")
     return "installed in .venv"
+
+
+def _install_lznt1(options: argparse.Namespace) -> None:
+    """Speakeasy imports lznt1, which PyPI has only as source: its one file is copied from the hash-checked sdist."""
+    import tarfile
+
+    archive = fetch("lznt1", options.downloads, options.offline, "packages")
+    with tarfile.open(archive, "r:gz") as bundle:
+        member = next((item for item in bundle.getmembers() if item.isfile() and item.name.endswith("/lznt1.py")), None)
+        if member is None:
+            raise SetupError("lznt1.py is missing from {0}".format(archive.name))
+        code = bundle.extractfile(member).read()
+    site = VENV / "Lib" / "site-packages"
+    if not site.is_dir():
+        raise SetupError("the .venv has no Lib\\site-packages")
+    (site / "lznt1.py").write_bytes(code)
 
 
 def install_yara(options: argparse.Namespace) -> str:

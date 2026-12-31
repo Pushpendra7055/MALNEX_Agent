@@ -15,6 +15,12 @@
     "url": "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe",
     "sha256": "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc"
   },
+  "lznt1": {
+    "version": "0.2", "mb": 1, "file": "lznt1-0.2.tar.gz", "licence": "Apache-2.0",
+    "url": "https://files.pythonhosted.org/packages/72/c2/087cd4845836f0eddd17cb4e99f92f4ef2087074de6e0ca8253f47e83524/lznt1-0.2.tar.gz",
+    "sha256": "fdc59b57d462003038d572b17e165aa3c8f91a33df68948a344969a2896bc2ea",
+    "note": "Speakeasy's LZNT1 codec, published as source only: setup copies its single lznt1.py into .venv (nothing is built)."
+  },
   "upx": {
     "version": "5.3.1", "mb": 1, "file": "upx-5.3.1-win64.zip", "licence": "GPL-2.0+ with UPX exception",
     "url": "https://github.com/upx/upx/releases/download/v5.3.1/upx-5.3.1-win64.zip",

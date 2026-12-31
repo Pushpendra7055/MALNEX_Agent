@@ -44,3 +44,27 @@ python-flirt==0.11.1 \
     --hash=sha256:82b2310333aedc3ca6e590385a8ec506eefc674389de1ee0098cac795675ac2b \
     --hash=sha256:bea87cf867467a154d6ce6c912eb6d0e7e833659292dae889cdc4f79bccef163 \
     --hash=sha256:a0230336937cde8557de44aa6f6a8d5f5677b1efc6b4eda5b58d7d70cbed0a79
+# Speakeasy (emulation; installed, but it runs only behind the isolation gate and emulation.enabled). Its lznt1
+# dependency is source only: setup copies its one file from the hash-pinned sdist (components.json "lznt1").
+speakeasy-emulator==2.2.0 \
+    --hash=sha256:e5a4338d4ff960bde8abbf97745e947671ec30a2f412369d24daf06dbdf0bf60
+unicorn==2.1.4 \
+    --hash=sha256:d7107500c64ce5c168fbff6bef9485b5db1350050036f4cea568650cf8bdbdf5
+pydantic==2.14.4 \
+    --hash=sha256:653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc
+pydantic-core==2.50.5 \
+    --hash=sha256:d4ebf349b1b60049e80df5d9ea6725b1b7e434a7d006474b0f664fa72a6b3c75 \
+    --hash=sha256:baa107902f8e38011a5f79836d905eb6bfaac1d4b0bd09fc86509b711d0b09c8 \
+    --hash=sha256:d34c0d4dd4a318f2be788a60a972c3a1ed5da0155a7c06d6dd810dc5d60ad704
+annotated-types==0.9.0 \
+    --hash=sha256:aaec44242fa1ca64010f6ee8b9f5c19108ad9d0ffed1bdf51a6676c639261ed0
+typing-inspection==0.4.5 \
+    --hash=sha256:bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39
+rich==15.0.0 \
+    --hash=sha256:33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb
+markdown-it-py==4.4.0 \
+    --hash=sha256:54aabf22be5c222fb6267aa11bed4c616658c7cee1ba0dc9bd87a1e3258395ad
+mdurl==0.1.2 \
+    --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8
+pygments==2.21.1 \
+    --hash=sha256:25abec17e464ad42ce80606a0f2f9d9097c59868e168ec41f28620c1d74f15e6
