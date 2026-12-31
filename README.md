@@ -177,6 +177,10 @@ they are copied to `inbox\` and queued. The samples are never run.
 - **Live progress:** a queued or running action shows on the case's Actions tab as a card with its state, elapsed time,
   a bar (the AI's *turn i/n*) and its latest output lines; its button reads *Investigating… N s* until it ends. Pressing it
   again does not queue a second run: it says the investigation is already queued or running.
+- **AI decode recipes:** when the payload is hidden (and not virtualized by Themida / VMProtect), an AI investigation also
+  asks for a static decode recipe. The engine runs it on the sample's own bytes and keeps it only if the output is a real
+  layer (PE, shellcode, archive, text); the case is then triaged again and the layer becomes a child case. The AI tab
+  lists each recipe and what the engine made of it (`ai.recipe_turn: false` turns this off).
 - **Static unpacking is part of every triage:** UPX, layer peeling with known keys, carving, the case's and the learned decode
   recipes, and de4dot run on their own; what they recover becomes a child case (Children tab). There is no button for them.
 - **Actions tab of a case:** AI investigation, re-triage, and, behind the isolation gate, Speakeasy emulation

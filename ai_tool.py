@@ -23,6 +23,7 @@
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -165,7 +166,14 @@ def main() -> int:
             source = "".join(ch for ch in args.agent.lower() if ch.isalnum() or ch in "-_")[:40] or "agent-session"
             show(session.apply_reply(session.load(case), Path(args.file).read_text(encoding="utf-8-sig"), source))
         elif args.command == "investigate":
-            show(session.investigate(load_config(), case, analyst_request=args.request, provider_override=args.provider))
+            result = session.investigate(load_config(), case, analyst_request=args.request, provider_override=args.provider)
+            if (result.get("recipe") or {}).get("saved"):
+                # an AI recipe gave a valid layer: triage again so it becomes a child case (the AI result is kept)
+                print("[AI] recipe layer kept: triaging the case again so it becomes a child case", file=sys.stderr, flush=True)
+                done = subprocess.run([sys.executable, "-I", str(ROOT / "run_triage.py"), str(case / "sample.bin"), "--fresh"],
+                                      stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
+                result["retriage"] = {"exit": done.returncode, "final": session.read_json(case / "verdict.json").get("final")}
+            show(result)
         elif args.command == "report":
             from engine.report import writer
 

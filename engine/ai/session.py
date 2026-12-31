@@ -398,6 +398,16 @@ def investigate(config: Dict[str, Any], case: Path, provider: Any = None, analys
         if outcome["raised"]:
             stopped = "verdict raised"
             break
+    recipe: Dict[str, Any] = {}
+    from engine.ai import recipe_turn
+
+    hidden = recipe_turn.should_try(data.verdict, data.facts)
+    if hidden and batches and settings.get("recipe_turn", True) is True and stopped != "provider or reply error":
+        try:
+            recipe = recipe_turn.run(data, metered, batches[0], hidden, _step)
+        except Exception as exc:   # a failed recipe turn never touches the verdict
+            recipe = {"ran": True, "error": "{0}: {1}".format(type(exc).__name__, str(exc)[:300]), "saved": []}
+            _step("recipe turn: " + recipe["error"][:200])
     if not any("error" not in item for item in outcomes) and earlier.get("ai_findings"):
         data.verdict = earlier      # no usable reply: the earlier investigation's result stays
         _step("no usable reply: the earlier AI result is kept")
@@ -405,6 +415,7 @@ def investigate(config: Dict[str, Any], case: Path, provider: Any = None, analys
     if injected:
         data.verdict["ai_directed_text"] = injected
     result = {"ran": True, "triggers": reasons, "turns": outcomes, "stopped": stopped, "tokens": budget.snapshot(),
+              "recipe": recipe,
               "raised": any(item.get("raised") for item in outcomes), "ai_directed_text": injected}
     save(data)
     _log(case, result)

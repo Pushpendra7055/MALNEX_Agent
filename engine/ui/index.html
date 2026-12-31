@@ -645,7 +645,10 @@ function renderPane(item) {
         ai.findings.map((f) => `<tr><td>${highlight("[" + (f.tag || "") + "]", HL_OUTPUT)}</td><td>${esc(f.behaviour || "")}</td><td>${highlight(f.description || "", HL_OUTPUT)}</td><td class="mono">${esc((f.evidence || []).join("; "))}</td></tr>`).join("")}</tbody></table></div>` : "";
       const log = runs.map((run) => `<div class="links" style="margin:8px 0 2px"><span class="mono">${esc(run.at || "")}</span><span class="kind">${esc(run.source || (run.turns ? run.turns.length + " turn(s)" : ""))}</span>${run.raised ? '<span class="badge MALWARE">raised</span>' : ""}<span>${esc(run.stopped || run.note || "")}</span></div>${
         (run.turns || []).filter((turn) => turn.error).map((turn) => `<div class="miss">turn ${esc(turn.turn)}: ${esc(turn.error)}</div>`).join("")}${
-        run.triggers && run.triggers.length ? `<div class="hint">triggers: ${esc(run.triggers.join("; "))}</div>` : ""}`).join("");
+        run.triggers && run.triggers.length ? `<div class="hint">triggers: ${esc(run.triggers.join("; "))}</div>` : ""}${
+        run.recipe && (run.recipe.recipes || []).length ? `<div class="hint">decode recipes (run by the engine): ${(run.recipe.recipes || []).map((r) =>
+          `${esc(r.name || "?")} &rarr; ${r.saved ? '<b style="color:var(--clean)">kept ' + esc(r.saved) + " (" + esc(r.kind || "") + ")</b>" : esc(r.error || "no valid layer")}`).join("; ")}</div>`
+        : run.recipe && run.recipe.error ? `<div class="miss">recipe turn: ${esc(run.recipe.error)}</div>` : ""}`).join("");
       pane.innerHTML = `<dl><dt>Current verdict</dt><dd>${badge(item.final)} ${esc(item.subtype || "")}</dd>${local}<dt>AI outcome</dt><dd>${outcome}</dd>
         ${ai.rationale ? `<dt>AI rationale</dt><dd>${highlight(ai.rationale, HL_OUTPUT)}</dd>` : ""}</dl>${findings}<h4 style="margin:14px 0 4px">Runs</h4>${log}
         <div class="hint">AI findings are checked against the case: tags show [CONFIRMED] (cited evidence exists), [INFERRED] or [HYPOTHESIS]</div>`;
