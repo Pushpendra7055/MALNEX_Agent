@@ -816,7 +816,11 @@ async function openSettings() {
         <button class="switch${data.enabled ? " on" : ""}" id="setai" type="button" role="switch" aria-checked="${data.enabled}"></button></div>
       <div class="setrow" style="border-bottom:0;padding-bottom:4px"><div class="grow"><b>Provider</b><small>the one used when a job names none</small></div>
         <input id="setmodel" type="text" placeholder="model (provider default)" spellcheck="false" style="width:200px" value="${esc(data.model)}"></div>
-      <div class="provs">${data.providers.map((row) => providerRow(row, data.provider)).join("")}</div>`;
+      <div class="provs">${data.providers.map((row) => providerRow(row, data.provider)).join("")}</div>
+      <div class="setrow" style="margin-top:12px"><div class="grow"><b>Emulation with the network up</b><small>${(data.allow_network || {}).emulation ? "<span style='color:var(--rose2);font-weight:700'>On, at your own risk</span>: Speakeasy may run while a network adapter is up (it fakes network calls)." : "Off: emulation needs every network adapter down or host-only."}</small></div>
+        <button class="switch${(data.allow_network || {}).emulation ? " on" : ""}" data-net="emulation" type="button" role="switch"></button></div>
+      <div class="setrow"><div class="grow"><b>mal_unpack with the network up</b><small>${(data.allow_network || {}).dynamic ? "<span style='color:var(--rose2);font-weight:700'>On, at your own risk</span>: the sample RUNS with the network up and can reach its servers and this network." : "Off: mal_unpack needs every network adapter down or host-only."}</small></div>
+        <button class="switch${(data.allow_network || {}).dynamic ? " on" : ""}" data-net="dynamic" type="button" role="switch"></button></div>`;
     if (active) { const box = body.querySelector("#setmodel"); box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
     body.querySelector("#setai").onclick = async () => {
       const on = !data.enabled;
@@ -824,6 +828,16 @@ async function openSettings() {
         text: "It sends sample-derived text (strings, decompiled code, indicators) to the selected provider. Its evidence can only raise the local verdict." }))) return;
       try { draw(await setAi({ enabled: on })); say(on ? "AI investigation is on" : "AI investigation is off"); } catch (error) { say(error.message, true); }
     };
+    body.querySelectorAll("[data-net]").forEach((button) => { button.onclick = async () => {
+      const name = button.dataset.net, on = !(data.allow_network || {})[name];
+      if (on && !(await ask(name === "dynamic"
+        ? { title: "Allow mal_unpack with the network up?", ok: "Allow, my own risk", cancel: "Keep it off", danger: true,
+            text: "mal_unpack RUNS the malware. With a network adapter up it can contact its servers, download more, and reach other machines on the network this VM is on. Every run still needs the VM, your confirmation and a snapshot; results are tagged [DYNAMIC, NETWORK UP]." }
+        : { title: "Allow emulation with the network up?", ok: "Allow, my own risk", cancel: "Keep it off", danger: true,
+            text: "Speakeasy emulates the module and fakes its network calls, but the isolation check is what guards against a mistake. Every run still needs the VM and your confirmation; results are tagged [EMULATED, NETWORK UP]." }))) return;
+      try { draw(await setAi({ [name + "_allow_network"]: on })); say(name + (on ? " with the network up: allowed at your own risk" : ": network check back on")); }
+      catch (error) { say(error.message, true); }
+    }; });
     body.querySelectorAll('input[name="prov"]').forEach((radio) => { radio.onchange = async () => {
       try { draw(await setAi({ provider: radio.value })); say("provider: " + radio.value); } catch (error) { say(error.message, true); }
     }; });

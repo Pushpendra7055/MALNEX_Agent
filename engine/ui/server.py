@@ -588,8 +588,10 @@ class Settings:
                          active=name == active, busy=self._busy.get(name, ""), message=self._message.get(name))
                     for name, label in session.PROVIDERS.items()]
         models = ai.get("models") if isinstance(ai.get("models"), dict) else {}
+        sections = {name: config.get(name) if isinstance(config.get(name), dict) else {} for name in ("emulation", "dynamic")}
         return {"enabled": ai.get("enabled") is True, "provider": active,
-                "model": str(models.get(active) or (ai.get("model") or "")), "providers": rows}
+                "model": str(models.get(active) or (ai.get("model") or "")), "providers": rows,
+                "allow_network": {name: section.get("allow_network") is True for name, section in sections.items()}}
 
     def save(self, values: Dict[str, Any]) -> Dict[str, Any]:
         """Write the AI choices into config\\pipeline.json (the PC's own settings file; the other keys are kept)."""
@@ -600,6 +602,12 @@ class Settings:
             data = json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
         except ValueError as exc:
             raise ValueError("config\\pipeline.json is not valid JSON: {0}".format(exc)) from None
+        for name in ("emulation", "dynamic"):   # the analyst's own risk switch: the network check of the isolation gate
+            key = name + "_allow_network"
+            if key in values:
+                section = data.get(name) if isinstance(data.get(name), dict) else {}
+                section["allow_network"] = values[key] is True
+                data[name] = section
         ai = data.get("ai") if isinstance(data.get("ai"), dict) else {}
         if "enabled" in values:
             ai["enabled"] = values["enabled"] is True
@@ -821,7 +829,8 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int],
                 self._action(body)
             elif path == "/api/settings":
                 try:
-                    self._json(settings.save({key: body[key] for key in ("enabled", "provider", "model") if key in body}))
+                    self._json(settings.save({key: body[key] for key in ("enabled", "provider", "model", "emulation_allow_network",
+                                                                         "dynamic_allow_network") if key in body}))
                 except ValueError as exc:
                     self._json({"error": str(exc)}, 400)
             elif path == "/api/signin":
