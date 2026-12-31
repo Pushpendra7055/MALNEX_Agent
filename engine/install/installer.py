@@ -196,6 +196,23 @@ def _requirements_mark() -> str:
     return "{0}.{1} {2}".format(*sys.version_info[:2], hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest())
 
 
+def _free_venv() -> None:
+    """Refuse before deleting anything when a running malnex (UI, triage, Ghidra export) uses .venv: Windows keeps
+    its DLLs locked, so a delete would stop half-way and break the venv those programs still run from. Renaming the
+    folder fails as a whole while any file in it is open, so it is the check: nothing is removed when it fails."""
+    if not VENV.is_dir():
+        return
+    moved = VENV.with_name(".venv.old")
+    remove(moved)
+    try:
+        os.rename(_long(VENV), _long(moved))
+    except OSError:
+        raise SetupError(".venv is in use by a running malnex (MALNEX-UI.bat, a triage or a Ghidra export): close the "
+                         "MALNEX-UI window and wait for running jobs (or cancel them), then run setup.bat again. "
+                         "Nothing was removed.") from None
+    os.rename(_long(moved), _long(VENV))
+
+
 def install_packages(options: argparse.Namespace) -> str:
     python = toolpaths.VENV_PYTHON
     if installed(VENV, _requirements_mark()) and python.is_file():
@@ -205,6 +222,7 @@ def install_packages(options: argparse.Namespace) -> str:
         except (OSError, subprocess.SubprocessError):
             pass                          # the Python behind it is gone (folder moved): build it again
     say("packages", "creating .venv with Python {0}".format(sys.version.split()[0]))
+    _free_venv()
     remove(VENV)
     done = toolpaths.run_quiet([sys.executable, "-I", "-m", "venv", str(VENV)], timeout=300)
     if done.returncode:
