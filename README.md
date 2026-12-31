@@ -163,6 +163,9 @@ they are copied to `inbox\` and queued. The samples are never run.
   each provider's sign-in state with *Sign in* / *Sign out* / *Test*: Claude Code, Codex and Gemini CLI open their own
   browser login, ChatGPT its browser OAuth; API-key providers read the key from the environment (malnex stores none).
   `?settings=1` opens the panel.
+- **Live progress:** a queued or running action shows on the case's Actions tab as a card with its state, elapsed time,
+  a bar (the AI's *turn i/n*) and its latest output lines; its button reads *Investigating… N s* until it ends. Pressing it
+  again does not queue a second run: it says the investigation is already queued or running.
 - **Actions tab of a case:** AI investigation, UPX unpack, re-triage, and, behind the isolation gate, Speakeasy emulation
   `[EMULATED]` and mal_unpack `[DYNAMIC]`. Each gated run needs the sample's full SHA-256 pasted as confirmation, and
   mal_unpack also a VM snapshot; the tab shows what this host is missing.

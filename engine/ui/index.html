@@ -174,6 +174,12 @@
   .conf i b { position: absolute; inset: 0 auto 0 0; background: var(--grad); border-radius: 3px; }
   .bar { height: 3px; border-radius: 2px; margin-top: 5px; background: var(--line); overflow: hidden; position: relative; }
   .bar::after { content: ""; position: absolute; inset: 0; width: 35%; background: var(--grad); border-radius: 2px; animation: indet 1.3s ease-in-out infinite; }
+  .live { border: 1px solid color-mix(in srgb, var(--cyan) 45%, var(--line)); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px;
+    background: color-mix(in srgb, var(--cyan) 6%, transparent); animation: rise .25s ease; }
+  .live .lhead { display: flex; gap: 10px; align-items: center; font-weight: 700; }
+  .live .lstep { margin-top: 6px; font-size: 12.5px; color: var(--text); }
+  .live .bar.det::after { animation: none; width: var(--p, 0%); transition: width .6s ease; }
+  .live pre.out { max-height: 22vh; margin-top: 8px; font-size: 11.5px; }
   @keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
   #casewrap { max-height: max(320px, calc(100vh - 330px)); transition: max-height .35s ease; }
   #casewrap.short { max-height: 34vh; }
@@ -649,7 +655,7 @@ function missing(list) { return list && list.length ? `<div class="miss">not on 
 function renderActions(item, pane) {
   const gates = state.gates;
   if (!gates) { pane.innerHTML = `<div class="empty">checking what this host allows&hellip;</div>`; loadGates().then(() => renderDetailAgain()); return; }
-  const mine = state.jobs.filter((job) => job.case === item.sha256 && job.kind !== "triage").slice(-6).reverse();
+  const mine = state.jobs.filter((job) => job.case === item.sha256 && job.kind !== "triage" && !LIVE.includes(job.state)).slice(-6).reverse();
   const history = mine.map((job) => `<div class="links" style="margin:6px 0 2px"><span class="kind">${KIND[job.kind]}</span><span class="badge ${esc(job.state === "done" ? "CLEAN" : job.state === "error" ? "ERROR" : job.state)}">${esc(job.state)}</span></div>${job.output ? `<pre class="out" style="max-height:30vh">${highlight(job.output, HL_OUTPUT)}</pre>` : ""}`).join("");
   pane.innerHTML = `<div class="actions">
     <div class="act"><h4><span class="tag ${gates.ai.enabled ? "on" : "lock"}">L4</span>AI investigation</h4>
@@ -673,6 +679,8 @@ function renderActions(item, pane) {
       <label><input type="checkbox" id="a_snap"> a revertible VM snapshot was taken</label>
       <button type="button" data-act="dynamic"${gates.dynamic.ready ? "" : " disabled"}>Run mal_unpack</button></div>
   </div><div class="hint">SHA-256 of this case: <span class="mono">${esc(item.sha256)}</span> &middot; actions run in the queue and can be cancelled there</div>${history}`;
+  pane.insertAdjacentHTML("afterbegin", `<div id="livebox"></div>`);
+  renderLive(item);
   if ($("a_settings")) $("a_settings").onclick = (event) => { event.preventDefault(); openSettings(); };
   pane.querySelectorAll("[data-act]").forEach((button) => {
     button.onclick = async () => {
@@ -682,11 +690,39 @@ function renderActions(item, pane) {
       if (kind === "emulate") body.confirm = $("a_confirm_e").value;
       if (kind === "dynamic") { body.confirm = $("a_confirm_d").value; body.snapshot = $("a_snap").checked; }
       button.disabled = true;
-      try { await api("/api/action", body); say(`${KIND[kind]} queued for ${item.name}`); refresh(); }
-      catch (error) { say(error.message, true); }
-      button.disabled = false;
+      try {
+        const reply = await api("/api/action", body);
+        if (reply.already) { toast(`${KIND[kind]} is already ${reply.already} for ${item.name} (job #${reply.queued})`); }
+        else say(`${KIND[kind]} queued for ${item.name}`);
+        await refresh();
+      } catch (error) { say(error.message, true); }
+      renderLive(item);
     };
   });
+}
+// live view of this case's queued / running actions: state, elapsed time, a bar (turn i/n for AI) and the latest lines
+const LIVE = ["queued", "running"];
+function renderLive(item) {
+  const box = $("livebox");
+  if (!box || !item) return;
+  const live = state.jobs.filter((job) => job.case === item.sha256 && job.kind !== "triage" && LIVE.includes(job.state));
+  document.querySelectorAll("#pane [data-act]").forEach((button) => {
+    const busy = live.find((job) => job.kind === button.dataset.act);
+    if (!button.dataset.label) button.dataset.label = button.textContent;
+    if (busy) { button.disabled = true; button.textContent = busy.state === "queued" ? "Queued\u2026" : `${button.dataset.label.split(" ")[0] === "Investigate" ? "Investigating" : "Running"}\u2026 ${Math.round(Date.now() / 1000 - busy.started)} s`; }
+    else if (button.textContent !== button.dataset.label) { button.textContent = button.dataset.label; button.disabled = false; }
+  });
+  if (!live.length) { box.innerHTML = ""; return; }
+  box.innerHTML = live.map((job) => {
+    const lines = job.live || [];
+    const step = job.step || (job.state === "queued" ? "waiting for a free worker" : "starting\u2026");
+    const turn = /turn (\d+)\/(\d+)/.exec(step);
+    const done = turn ? (Number(turn[1]) - (/waiting/.test(step) ? 0.5 : 0)) / Number(turn[2]) : 0;
+    const seconds = job.state === "running" && job.started ? `${Math.round(Date.now() / 1000 - job.started)} s` : "";
+    const bar = job.state === "running" ? (turn ? `<div class="bar det" style="--p:${Math.max(5, Math.round(done * 100))}%"></div>` : `<div class="bar"></div>`) : "";
+    return `<div class="live"><div class="lhead"><span class="kind">${esc(KIND[job.kind] || job.kind)}</span><span class="badge ${esc(job.state)}">${esc(job.state)}</span><span class="mono">#${esc(job.id)}</span><span style="flex:1"></span><span class="mono">${seconds}</span></div>
+      ${bar}<div class="lstep mono">${esc(step.replace(/^\[AI\] /, ""))}</div>${lines.length ? `<pre class="out">${highlight(lines.slice(-12).join("\n"), HL_OUTPUT)}</pre>` : ""}</div>`;
+  }).join("");
 }
 // ---- settings: AI switch, provider, model, sign-in ---------------------------------------------------------
 async function setAi(values) {
@@ -819,6 +855,7 @@ async function refresh() {
         detail.actions = sign;
         if (!first) { detail.modified = -1; renderDetail(); }
       }
+      if (detail.tab === "Actions") renderLive(state.cases.find((value) => value.sha256 === state.selected));
     }
   } catch (error) { $("status").textContent = "disconnected"; $("dot").className = "dot off"; }
 }

@@ -332,17 +332,28 @@ def system_prompt() -> str:
     return (VENDOR / "prompts" / "ai_verdict.md").read_text(encoding="utf-8")
 
 
+def _step(text: str) -> None:
+    """One progress line on stderr (the UI shows them live while the job runs; stdout keeps the JSON result)."""
+    import sys
+
+    print("[AI] " + text, file=sys.stderr, flush=True)
+
+
 def investigate(config: Dict[str, Any], case: Path, provider: Any = None, analyst_request: bool = False,
                 data: Optional[CaseData] = None, provider_override: str = "") -> Dict[str, Any]:
     """Run the AI on a triggered case. Stops at a raise, at the turn limit or when the token budget is spent."""
     settings = config.get("ai", {})
     data = data or load(case)
+    _step("checking the triggers (design.md section 4) against the local verdict")
     reasons = triggers.evaluate(data.verdict, data.facts, data.overview, config, analyst_request)
     if not reasons:
+        _step("no trigger holds: the local verdict stands")
         return {"ran": False, "why": "no trigger holds: the local verdict stands", "triggers": []}
+    _step("triggers: " + "; ".join(str(item) for item in reasons)[:300])
     if settings.get("may_raise_verdict", True) is not True:
         return {"ran": False, "why": "ai.may_raise_verdict is off", "triggers": reasons}
     inner = provider if provider is not None else build_provider(config, provider_override)
+    _step("provider: {0}".format(provider_name(config, provider_override) if provider is None else type(inner).__name__))
     budget = TokenBudget(int(settings.get("token_budget", 600000)))
     metered = MeteredProvider(inner, budget, label="malnex_l4")
     turns = max(1, min(int(settings.get("max_turns", DEFAULT_TURNS)), int(settings.get("verdict_turns", DEFAULT_TURNS))))
@@ -350,15 +361,21 @@ def investigate(config: Dict[str, Any], case: Path, provider: Any = None, analys
     prompt = system_prompt()
     outcomes: List[Dict[str, Any]] = []
     stopped = "all function windows read"
+    planned = len(batches[:turns])
+    _step("{0} turn(s) planned over the author code".format(planned))
     for number, batch in enumerate(batches[:turns], 1):
         request = request_for(data, batch, prompt)
+        _step("turn {0}/{1}: sending the case facts and {2} code window(s), waiting for the reply".format(number, planned, len(batch)))
         if not budget.reserve_ok(request):
             stopped = "token budget: the next request does not fit"
             break
         try:
             reply = metered.generate(request)
             outcome = apply_reply(data, reply.text, "provider:" + type(inner).__name__, write=False)
+            _step("turn {0}/{1}: reply checked against the engine's evidence{2}".format(
+                number, planned, " - verdict raised" if outcome.get("raised") else ""))
         except Exception as exc:   # an AI failure never changes or loses the local verdict
+            _step("turn {0}/{1}: {2}: {3}".format(number, planned, type(exc).__name__, str(exc)[:200]))
             outcomes.append({"turn": number, "error": "{0}: {1}".format(type(exc).__name__, str(exc)[:300])})
             stopped = "provider or reply error"
             break
@@ -373,4 +390,5 @@ def investigate(config: Dict[str, Any], case: Path, provider: Any = None, analys
               "raised": any(item.get("raised") for item in outcomes), "ai_directed_text": injected}
     save(data)
     _log(case, result)
+    _step("done: " + stopped)
     return result

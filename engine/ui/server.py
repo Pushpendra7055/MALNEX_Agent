@@ -332,9 +332,28 @@ class Queue:
             self.add_action("ai", case, job["name"], provider=job.get("provider", ""), group=job.get("group"))
         self._summary(job.get("group"))
 
+    def _line(self, job: Dict[str, Any], line: str) -> None:
+        """A progress line of a running action (``[AI] turn 1/3 ...``) for the live view; the last 40 are kept."""
+        if not line.strip():
+            return
+        with self._lock:
+            lines = job.setdefault("live", [])
+            lines.append(line[:300])
+            del lines[:-40]
+            job["step"] = line[:200]
+
+    def live_action(self, kind: str, sha: str) -> Optional[Dict[str, Any]]:
+        """The queued or running job of this kind on this case, if there is one."""
+        with self._lock:
+            for job in self.jobs:
+                if job["kind"] == kind and job.get("case") == sha and job["state"] in _LIVE:
+                    return dict(job)
+        return None
+
     def _action(self, job: Dict[str, Any]) -> None:
         try:
-            done = batch.run_tree(_action_command(job), self.timeout, None, lambda process: self._started(job, process))
+            done = batch.run_stream(_action_command(job), self.timeout, lambda process: self._started(job, process),
+                                    lambda line: self._line(job, line))
         except subprocess.TimeoutExpired:
             self._finish(job, state="error", error="timed out after {0:g} s".format(self.timeout))
             return
@@ -786,6 +805,10 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int],
                     self._json({"error": "confirm that a revertible VM snapshot was taken"}, 400)
                     return
                 values.update(confirm=confirm, snapshot=kind == "dynamic")
+            busy = jobs.live_action(kind, sha)
+            if busy is not None:     # one at a time per case and kind: a second click shows the running one
+                self._json({"queued": busy["id"], "already": busy["state"]})
+                return
             summary = library.get(sha) or {}
             job = jobs.add_action(kind, sha, str(summary.get("name") or sha[:16]), **values)
             self._json({"queued": job["id"]})

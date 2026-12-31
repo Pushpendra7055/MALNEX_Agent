@@ -88,6 +88,44 @@ def run_tree(command: Sequence[str], timeout: float, env: Optional[Dict[str, str
     return subprocess.CompletedProcess(list(command), process.returncode, out, err)
 
 
+def run_stream(command: Sequence[str], timeout: float, on_start: Optional[Callable[["subprocess.Popen[str]"], None]] = None,
+               on_line: Optional[Callable[[str], None]] = None) -> "subprocess.CompletedProcess[str]":
+    """``run_tree`` that hands every output line (stdout and stderr) to ``on_line`` as it is printed, for the UI's live
+    view of a running action. The timeout and a cancel end the whole process tree the same way."""
+    import threading
+
+    process = subprocess.Popen(list(command), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               text=True, encoding="utf-8", errors="replace", bufsize=1)
+    if on_start is not None:
+        on_start(process)
+    chunks: Dict[str, List[str]] = {"out": [], "err": []}
+
+    def pump(stream: Any, key: str) -> None:
+        for line in iter(stream.readline, ""):
+            chunks[key].append(line)
+            if on_line is not None:
+                try:
+                    on_line(line.rstrip("\r\n"))
+                except Exception:
+                    pass
+        stream.close()
+
+    readers = [threading.Thread(target=pump, args=(process.stdout, "out"), daemon=True),
+               threading.Thread(target=pump, args=(process.stderr, "err"), daemon=True)]
+    for reader in readers:
+        reader.start()
+    try:
+        process.wait(timeout=timeout)
+    except BaseException:
+        kill_tree(process)
+        process.wait()
+        raise
+    finally:
+        for reader in readers:
+            reader.join(5)
+    return subprocess.CompletedProcess(list(command), process.returncode, "".join(chunks["out"]), "".join(chunks["err"]))
+
+
 def run_one(sample: Path, timeout: float = DEFAULT_TIMEOUT, extra: Sequence[str] = (), runner: Path = RUNNER,
             workers: int = 1, on_start: Optional[Callable[["subprocess.Popen[str]"], None]] = None) -> Dict[str, Any]:
     started = time.monotonic()
