@@ -50,7 +50,8 @@ def sections(case: Path, verdict: Dict[str, Any], facts: Dict[str, Any], overvie
         ("Final verdict", verdict["final"]), ("Engine class", verdict.get("classification")), ("Type", verdict.get("subtype")),
         ("Confidence", "{0}%".format(verdict.get("confidence", "?"))), ("Score", "{0}/100".format(verdict.get("score", "?"))),
         ("Decided by", decided), ("Reason", verdict.get("reason")), ("Next step", verdict.get("next_step"))])]
-        + ([("p", "Why clean:"), ("list", list(verdict["justification"]))] if verdict.get("justification") else [])
+        + ([("p", "Why clean:"), ("list", list(verdict["justification"]))] if verdict.get("justification") else
+           [("p", "What it does:"), ("list", list(verdict["functionality"]))] if verdict.get("functionality") else [])
         + ([("p", "Open points:"), ("list", list(verdict["warnings"]))] if verdict.get("warnings") else [])))
     out.append(("File", [_kv([
         ("SHA-256", hashes.get("sha256")), ("SHA-1", hashes.get("sha1")), ("MD5", hashes.get("md5")), ("Size", hashes.get("size")),

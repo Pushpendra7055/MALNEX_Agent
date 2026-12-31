@@ -483,7 +483,8 @@ def _packed_wrapper(config: Dict[str, Any], case: Path, copy: Path, original: st
                           " dumped by mal_unpack " + tag if unpacked.get("method") == "dynamic" else
                           " decrypted by a learned recipe " + tag if unpacked.get("method") == "learned" else " unpacked statically")
     keys = ("classification", "subtype", "confidence", "score", "band", "band_label", "family_hints", "evidence",
-            "confidence_factors", "language", "hidden_indicators", "final_payloads", "fingerprint_matches")
+            "confidence_factors", "language", "hidden_indicators", "final_payloads", "fingerprint_matches",
+            "functionality", "shows_text", "categories")
     verdict = {key: shown[key] for key in keys if key in shown}
     verdict.update({key: child[key] for key in ("classification", "subtype", "confidence", "score") if child.get(key)})
     verdict.update(
@@ -926,6 +927,14 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
             "assembly", "entry_point", "code_visible", "hidden_reason", "obfuscation", "findings", "payloads")}
         verdict["dotnet"]["decompiled"] = (dotnet_step.summary.get("decompiled") or {}).get("file", "")
     verdict.update(verdict_to_dict(local))
+    try:   # what the program does, from the APIs its own functions call (the justification of a CLEAN verdict)
+        from engine.analysis import functionality
+
+        shown = _jsonable(summary)
+        verdict["functionality"] = functionality.describe(shown, pe)
+        verdict["shows_text"] = functionality.text_examples(shown)
+    except Exception as exc:  # never blocks the verdict
+        timings["functionality_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
     # the behaviour categories the evidence stands for: final_verdict decides a SUSPICIOUS file from them
     verdict["categories"] = sorted({str(item.category).split(":", 1)[-1] for item in local.evidence if item.weight > 0})
     if table_facts.get("indicators"):

@@ -316,7 +316,11 @@ CHECKED_BEHAVIOUR = (("credential theft", {"credential_theft"}), ("keylogging", 
 
 def justify(verdict: Dict[str, Any], facts: Dict[str, Any], image: Optional[Dict[str, Any]] = None) -> List[str]:
     """Why a file is CLEAN: what was examined and what was found, one checkable line each."""
-    lines: List[str] = []
+    lines: List[str] = ["what it does: " + item for item in verdict.get("functionality") or ()]
+    if verdict.get("shows_text"):
+        lines.append("text its own code uses: " + "; ".join('"{0}"'.format(item) for item in verdict["shows_text"][:3]))
+    if lines:
+        lines.append("these calls serve the program's stated purpose; none of them is part of harmful behaviour (below)")
     if image is not None:
         lines.append("the packed file was unpacked ({0}); the unpacked program, child case {1}, was analysed in full and is "
                      "clean: its own justification is in that case".format(image.get("via") or "static unpack",
