@@ -155,6 +155,9 @@ they are copied to `inbox\` and queued. The samples are never run.
 - **Cancel / Remove:** *Cancel* on a queued sample takes it out of the queue; on a running one it ends the whole process
   tree (Ghidra included). *Remove* drops a finished job from the list. *Cancel all* stops everything; *Delete* / *Clear
   all* remove cases with their files, and their finished jobs from the queue.
+- **Order and workers:** a pasted folder is hashed first. Samples already analysed with the same engine and rules are
+  shown again at once and take no worker; the rest run smallest first. *Workers* is how many Ghidra analyses run at the
+  same time: each needs about 4 GB of RAM and a CPU core, so the suggested value is what this PC holds.
 - **Reuse:** a sample already analysed with the same engine, rules and learned data is shown from its last run at once
   (tagged *cached*); *re-run Ghidra* or the case's *Re-triage* analyses it again.
 - **Options:** static unpacking and deobfuscation (UPX, carving, decode recipes, de4dot) are part of every triage.

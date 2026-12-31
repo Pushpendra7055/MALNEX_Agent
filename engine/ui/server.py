@@ -249,11 +249,39 @@ class Queue:
         options = options or {}
         group = "{0}-{1}".format(time.strftime("%Y%m%d-%H%M%S"), secrets.token_hex(2))
         with self._lock:
+            new = []
             for sample in samples:
-                self._new(kind="triage", sample=str(sample), name=sample.name, rescan=rescan, group=group,
-                          then_ai=bool(options.get("ai")), provider=str(options.get("provider") or ""))
-        self._wake.set()
+                try:
+                    size = sample.stat().st_size
+                except OSError:
+                    size = 0
+                new.append(self._new(kind="triage", sample=str(sample), name=sample.name, rescan=rescan, group=group,
+                                     then_ai=bool(options.get("ai")), provider=str(options.get("provider") or ""),
+                                     size=size, sizing=True))
+        threading.Thread(target=self._estimate, args=(new,), daemon=True, name="malnex-ui-estimate").start()
         return len(samples)
+
+    def _estimate(self, jobs: List[Dict[str, Any]]) -> None:
+        """Which new samples are already analysed with the same engine and rules (shown again in a second, so they
+        go first and need no worker); the rest run smallest first. Only hashing: nothing of the sample is run."""
+        try:
+            from engine import pipeline
+            from engine.config import load_config
+            from engine.intake.hashing import file_hashes
+            inputs = pipeline.analysis_inputs(load_config())
+        except Exception:
+            inputs = None
+        for job in jobs:
+            quick = False
+            if inputs and not job.get("rescan"):
+                try:
+                    sha = file_hashes(Path(job["sample"]))["sha256"]
+                    quick = pipeline._reusable(CASES / sha, inputs) is not None
+                except Exception:
+                    quick = False
+            with self._lock:
+                job.update(quick=quick, sizing=False)
+            self._wake.set()
 
     def add_action(self, kind: str, sha: str, name: str, **values: Any) -> Dict[str, Any]:
         with self._lock:
@@ -425,9 +453,17 @@ class Queue:
             self._wake.wait(1.0)
             self._wake.clear()
             with self._lock:
-                running = [item for item in self.jobs if item["state"] == "running"]
-                queued = [item for item in self.jobs if item["state"] == "queued"]
-                start = []
+                running = [item for item in self.jobs if item["state"] == "running" and not item.get("quick")]
+                sizing = {item.get("group") for item in self.jobs
+                          if item.get("sizing") and time.time() - item["added"] < 15}   # a batch is ordered once it is hashed
+                waiting = [item for item in self.jobs if item["state"] == "queued"
+                           and not (item["kind"] == "triage" and item.get("group") in sizing)]
+                start = [item for item in waiting if item.get("quick")][:max(0, 6 - sum(
+                    1 for item in self.jobs if item["state"] == "running" and item.get("quick")))]
+                # already analysed: shown again from its case, no Ghidra, no worker taken
+                queued = sorted((item for item in waiting if not item.get("quick")),
+                                key=lambda item: (item["kind"] == "triage", item.get("size", 0), item["id"]))
+                quick, start = start, []
                 if not any(item.get("alone") for item in running):
                     for job in queued:
                         if len(running) + len(start) >= self.workers:
@@ -438,6 +474,7 @@ class Queue:
                             start.append(job)
                             break
                         start.append(job)
+                start += quick
                 for job in start:
                     job.update(state="running", started=time.time(), cancel=False,
                                share=1 if job.get("alone") else self.workers)
