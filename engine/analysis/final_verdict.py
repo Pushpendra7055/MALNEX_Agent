@@ -8,7 +8,7 @@ code always gets a decision, but never a silent one: ``warnings`` and ``needs_re
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 MALWARE, PUP, CLEAN, INCONCLUSIVE = "MALWARE", "PUP", "CLEAN", "INCONCLUSIVE"
 SUSPICION_SCORE = 40        # the engine's own SUSPICIOUS / PUP band starts here
@@ -175,7 +175,33 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
         final = INCONCLUSIVE
         reason = "no verdict was produced for this file" + (": " + str(verdict["error"]) if verdict.get("error") else "")
         step = "check the case logs and re-run the triage"
+    image = _unpacked_child(verdict)
+    if image is not None and final not in (MALWARE, PUP):
+        # a whole-file unpack (UPX): the parent is this same program, packed. Its verdict is the unpacked program's
+        # (a MALWARE or PUP child already raised the parent in children.combine)
+        name = str(image.get("sha256") or "")[:12]
+        child = ENGINE_TO_FINAL.get(str(image.get("classification") or "").upper(), INCONCLUSIVE)
+        warnings = [item for item in warnings if not item.startswith(_PACKED_WARNINGS)]
+        if child == CLEAN:
+            final, reason, step = CLEAN, "packed ({0}); the unpacked program (child case {1}) is clean: {2}".format(
+                image.get("via") or "static unpack", name, image.get("subtype") or "no malicious behaviour"), "none"
+        else:
+            final = child if child in (MALWARE, PUP) else INCONCLUSIVE
+            reason = "packed ({0}); the unpacked program (child case {1}) is {2}: {3}".format(
+                image.get("via") or "static unpack", name, child, image.get("subtype") or "see the child case")
+            step = "open child case {0}: the verdict is decided there".format(name)
+        warnings.insert(0, "the verdict is the unpacked program's (child case {0})".format(name))
     out.update({"final": final, "reason": reason, "next_step": step, "warnings": warnings,
                 "needs_review": bool(final == INCONCLUSIVE or label == "SUSPICIOUS-INCONCLUSIVE"
-                                     or (final == CLEAN and warnings))})
+                                     or (final == CLEAN and warnings and image is None))})
     return out
+
+
+ENGINE_TO_FINAL = {"MALWARE": MALWARE, "PUP/PUA": PUP, "PUP": PUP, "LEGITIMATE": CLEAN, "SUSPICIOUS-INCONCLUSIVE": INCONCLUSIVE}
+_PACKED_WARNINGS = ("not clean: nothing malicious was seen", "the file looks packed", "installer / wrapper")
+
+
+def _unpacked_child(verdict: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The child case of a whole-file static unpack that got a verdict, or None."""
+    return next((item for item in verdict.get("children") or () if isinstance(item, dict) and item.get("how") == "unpacked"
+                 and item.get("classification") and not item.get("error")), None)

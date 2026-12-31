@@ -271,6 +271,18 @@ _RAISED_FIELDS = ("classification", "subtype", "confidence", "score", "band", "b
                   "decided_by", "ai_raised")
 
 
+def _unpacked_image(case: Path, unpacked: Dict[str, Any]) -> Optional[Path]:
+    """The file of a whole-file static unpack of this case (this run's or an earlier run's), or None."""
+    from engine.unpack import static_unpack
+
+    if not unpacked or not str(unpacked.get("status") or "").startswith("unpacked"):
+        return None
+    entry = unpacked.get("unpacked") or next((item for item in reversed(static_unpack.load_index(case))
+                                              if item.get("method") == "upx"), None)
+    path = Path(entry.get("path") or Path(case) / static_unpack.FOLDER / str(entry.get("file") or "")) if entry else None
+    return path if path is not None and path.is_file() else None
+
+
 def _keep_ai(case: Path, verdict: Dict[str, Any]) -> Dict[str, Any]:
     """A re-triage rewrites verdict.json from the local engine: keep what an earlier AI investigation of this same
     sample added (its findings, checked against the case when they came in). Its raise still only raises: it is kept
@@ -430,6 +442,20 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
 
     hashes = file_hashes(copy)
     extras = timed("intake", lambda: pe_extras.analyse(copy, case) if hashes["is_pe"] else {})
+
+    # a known packer with a static unpacker (UPX) is unpacked FIRST: the unpacked program is analysed in full (strings,
+    # rules, Ghidra) as a child case before the packed file, and the parent's verdict comes from it
+    from engine.unpack import static_unpack
+
+    unpacked = timed("static_unpack", lambda: static_unpack.auto(config, case)) if hashes["is_pe"] else {}
+    early: List[Dict[str, Any]] = []
+    image = _unpacked_image(case, unpacked)
+    if image is not None and children.depth_of(chain + (case.name,))[1]:
+        def unpacked_first() -> None:
+            done = _child(image, image.name, cases_dir, rescan, chain + (case.name,))
+            early.append(dict(children.child_record(case, image, done), error=done.get("error", "")))
+
+        timed("unpacked_first", unpacked_first)
     rules = timed("signatures", lambda: yara_scan.scan(config, copy))
     known = {hit.family for hit in rules.hits}
     pe = parse_pe_file(str(copy)) if hashes["is_pe"] else None
@@ -650,10 +676,7 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
             item for item in table_facts["indicators"] if (item["kind"], item["value"]) not in known]
     verdict = _apply_family(_jsonable(verdict), _jsonable(family))
 
-    # whole-file static unpack (UPX): the unpacked image becomes a child case ("unpacked") planned below
-    from engine.unpack import static_unpack
-
-    unpacked = timed("static_unpack", lambda: static_unpack.auto(config, case))
+    # whole-file static unpack (UPX, done first above): its image is already a child case
     if unpacked:
         verdict["static_unpack"] = unpacked
         verdict["notes"] = list(verdict.get("notes") or []) + ["static unpack ({0}): {1}{2}".format(
@@ -673,7 +696,8 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
     planned = planned[:children.MAX_CHILDREN - reserved]
     planned += lang_children[:children.MAX_CHILDREN - len(planned)]
     lang_via = {str(path): via for path, via in lang_children}
-    records, seen = [], set()
+    records = list(early)
+    seen = {str(item.get("sha256")) for item in early}
 
     def triage_children() -> None:
         for path, via in planned:

@@ -179,3 +179,5 @@ Local changes:
     import table + fixed-key encrypted blob) is the encrypted_payload behaviour, strong when unsigned.
   analysis/justification.py: phrases for static:crypter_payload, static:decoy_imports, static:repeating_key_blob,
     static:manual_map (engine.analysis.code_patterns: a dense run of 40+ API-pointer stores, none called).
+  analysis/verdict.py: code_coverage leaves out the Control Flow Guard thunk section (fothk): linker padding, not
+    program code (an unpacked, no longer Microsoft-signed system binary fell to 34% coverage because of it).
