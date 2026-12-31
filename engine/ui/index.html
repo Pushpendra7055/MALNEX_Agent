@@ -357,7 +357,7 @@
       <div class="opts">
         <div class="opt" title="UPX, carving of embedded files, decode recipes and de4dot run inside every triage"><span class="tag on">AUTO</span><div class="t"><b>Static unpack &amp; deobfuscation</b></div></div>
         <div class="opt" id="optai"><input type="checkbox" id="ai"><div class="t"><b>AI investigation</b></div><select id="provider" title="AI provider"></select></div>
-        <div class="opt" title="Emulation and mal_unpack: per case, Actions tab (needs the sample's SHA-256 as confirmation)"><span class="tag lock" id="dyntag">GATED</span><div class="t"><b>Dynamic unpacking</b></div><span class="mono">case &rsaquo; Actions</span></div>
+        <div class="opt" id="optdyn" style="cursor:pointer" title="Emulation and mal_unpack run per case, from its Actions tab: click to see what this host still needs"><span class="tag lock" id="dyntag">GATED</span><div class="t"><b>Dynamic unpacking</b></div><span class="mono">case &rsaquo; Actions</span></div>
         <div class="opt" id="workhint"><span class="tag on">PAR</span><div class="t"><b>Parallel samples</b></div><input type="number" id="workers" min="1" step="1" title="samples triaged at the same time"></div>
       </div>
       <div class="row"><button id="go" type="button">Start triage</button></div>
@@ -889,7 +889,18 @@ async function loadGates() {
   if (!gates.ai.enabled) $("ai").checked = false;
   $("provider").innerHTML = providerOptions($("provider").value);
   $("optai").title = gates.ai.enabled ? "after each triage, the AI investigates when a trigger holds" : "AI is off: ticking this asks to turn it on (Settings)";
-  $("dyntag").textContent = gates.dynamic.ready ? "READY" : "GATED";
+  $("optdyn").onclick = async () => {
+    const g = state.gates, lines = [];
+    for (const [name, label] of [["emulation", "Emulation"], ["dynamic", "mal_unpack"]]) {
+      lines.push(`${label}: ${g[name].ready ? ((g[name].risk || []).length ? "ready, NETWORK UP (your own risk)" : "ready") : "blocked - " + g[name].missing.join("; ")}`);
+    }
+    const network = [...g.emulation.missing, ...g.dynamic.missing].some((reason) => /network|adapter/.test(reason));
+    const open = await ask({ title: "Emulation and dynamic unpacking", items: lines, ok: network ? "Open Settings" : "OK", cancel: "Close",
+      text: "Both run per case: select a case, open its Actions tab, press Emulate or Run mal_unpack and confirm the sample." +
+        (network ? " The block is the network check: disconnect the VM's network adapter, or turn on the 'network up' switches in Settings at your own risk." : "") });
+    if (open && network) openSettings();
+  };
+  $("dyntag").textContent = gates.dynamic.ready ? ((gates.dynamic.risk || []).length ? "NET UP" : "READY") : "GATED";
   $("dyntag").className = "tag " + (gates.dynamic.ready ? "on" : "lock");
 }
 
