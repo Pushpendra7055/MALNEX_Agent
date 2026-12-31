@@ -734,7 +734,7 @@ function renderPane(item) {
         (run.turns || []).filter((turn) => turn.error).map((turn) => `<div class="miss">turn ${esc(turn.turn)}: ${esc(turn.error)}</div>`).join("")}${
         run.triggers && run.triggers.length ? `<div class="hint">triggers: ${esc(run.triggers.join("; "))}</div>` : ""}${
         run.recipe && (run.recipe.recipes || []).length ? `<div class="hint">decode recipes (run by the engine): ${(run.recipe.recipes || []).map((r) =>
-          `${esc(r.name || "?")} &rarr; ${r.saved ? '<b style="color:var(--clean)">kept ' + esc(r.saved) + " (" + esc(r.kind || "") + ")</b>" : esc(r.error || "no valid layer")}`).join("; ")}</div>`
+          `${esc(r.name || "?")} &rarr; ${r.saved ? '<b style="color:var(--clean)">kept ' + esc(r.saved) + " (" + esc(r.kind || "") + ")</b>" : esc(r.error || "no valid layer")}${r.learned && r.learned.id ? " &middot; " + (r.learned.verified ? '<b style="color:var(--clean)">learned as ' + esc(r.learned.id) + ": the local engine runs it on new samples</b>" : "not learned (its detector did not verify)") : ""}`).join("; ")}</div>`
         : run.recipe && run.recipe.error ? `<div class="miss">recipe turn: ${esc(run.recipe.error)}</div>` : ""}`).join("");
       pane.innerHTML = `<dl><dt>Current verdict</dt><dd>${badge(item.final)} ${esc(item.subtype || "")}</dd>${local}<dt>AI outcome</dt><dd>${outcome}</dd>
         ${ai.rationale ? `<dt>AI rationale</dt><dd>${highlight(ai.rationale, HL_OUTPUT)}</dd>` : ""}</dl>${findings}<h4 style="margin:14px 0 4px">Runs</h4>${log}

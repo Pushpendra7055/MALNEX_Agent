@@ -39,6 +39,15 @@ def _triage(case: Path, extra: List[str], step: Callable[[str], None]) -> int:
     return done.returncode
 
 
+def _activate(entry_id: str, step: Callable[[str], None]) -> bool:
+    from engine import ROOT
+
+    done = subprocess.run([sys.executable, "-I", str(ROOT / "knowledge_tool.py"), "activate", entry_id],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    step("learned recipe {0}: {1}".format(entry_id, "active" if done.returncode == 0 else "not activated"))
+    return done.returncode == 0
+
+
 def stages(case: Path) -> List[Path]:
     """The child cases below ``case`` (unpacked program first, depth first), at most MAX_CHILDREN."""
     out: List[Path] = []
@@ -97,9 +106,16 @@ def run(config: Dict[str, Any], case: Path, provider_override: str = "", analyst
         for item in recipe.get("recipes") or []:
             learned = item.get("learned") or {}
             if learned.get("verified"):
-                unpack_plan.ask(case, "activate", "the AI's recipe {0} decoded a payload of {1} and passed verification "
-                                "(fires on its case, on no CLEAN case): activate it so the local engine runs it on every new "
-                                "sample".format(item.get("name"), target.name[:12]), provider_override, target=learned.get("id"))
+                # verified (fires on its case, on no CLEAN case): active at once, so the next sample of this packer /
+                # crypter is decrypted by the local engine with no AI and no approval (knowledge_tool.py retire takes it out)
+                auto = (config.get("knowledge") or {}).get("auto_activate", True) is not False
+                if auto and _activate(str(learned.get("id")), step):
+                    learned["active"] = True      # shown on the AI tab and in the report; knowledge_tool.py retire undoes it
+                else:
+                    unpack_plan.ask(case, "activate", "the AI's recipe {0} decrypted a payload of {1} and passed verification "
+                                    "(fires on its case, on no CLEAN case): activate it so the local engine runs it on every "
+                                    "new sample".format(item.get("name"), target.name[:12]), provider_override,
+                                    target=learned.get("id"))
         if recipe.get("saved"):
             _triage(target, [], step)    # the recipe layer becomes a child case of this stage
             changed = True

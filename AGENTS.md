@@ -36,7 +36,10 @@ Read `design.md` before changing the pipeline. It is the source of truth for lay
   these rules when it refreshes the file.
 - What an investigation learned goes back to the local engine as data (`knowledge\`): a detection rule (markers, API
   chain, .NET members) or a decode recipe with a detector, via `knowledge_tool.py add rules|recipes <entry.json> --case
-  <sha>`. It must verify (fires on its case, on no CLEAN case); the analyst runs `knowledge_tool.py activate <id>`.
+  <sha>`. It must verify (fires on its case, on no CLEAN case). A decode recipe from the AI investigation that verifies
+  is activated by itself (`knowledge.auto_activate`, default on; off: the UI asks with a toast); every triage then
+  decrypts the next sample of that packer / crypter with it, statically. Other entries: the analyst runs `knowledge_tool.py
+  activate <id>`; `knowledge_tool.py retire <id>` takes any entry out of use.
 - Skills (the procedures for triage, unpacking, deobfuscation and YARA rules) are in `.agents\skills\<name>\SKILL.md`. Codex and
   Gemini CLI load them from there; Claude Code from its copy in `.claude\skills\` (setup keeps the two the same). An agent that
   does not load skills reads the `SKILL.md` itself.

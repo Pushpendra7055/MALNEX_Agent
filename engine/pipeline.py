@@ -291,6 +291,35 @@ def _unpacked_image(case: Path, unpacked: Dict[str, Any]) -> Optional[Path]:
     return path if path is not None and path.is_file() else None
 
 
+def _learned_unpack(case: Path, copy: Path, cases_dir: Optional[Path], rescan: bool, chain: Tuple[str, ...],
+                    timings: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], List[Dict[str, Any]]]]:
+    """(unpacked info, [child record]) when an active learned recipe decrypts a PE out of this packed file, else None."""
+    from engine.unpack import children
+    from ida_ai_malware_analyst_plugin.analysis import layers as peeler
+
+    try:
+        from engine.knowledge import recipes as learned_lib
+
+        outputs, done = learned_lib.apply(case, copy.read_bytes())
+    except Exception as exc:  # never blocks the verdict
+        timings["learned_recipes_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
+        return None
+    for path, via in outputs:
+        if peeler.pe_header(path.read_bytes()[:1 << 16]) is None or not children.depth_of(chain + (case.name,))[1]:
+            continue
+        result = _child(path, path.name, cases_dir, rescan, chain + (case.name,))
+        verdict = result.get("verdict") or {}
+        if result.get("error") or not verdict.get("classification"):
+            continue
+        record = {"sha256": file_hashes(path)["sha256"], "how": "unpacked", "via": via, "case": result.get("case", ""),
+                  "classification": verdict.get("classification", ""), "subtype": verdict.get("subtype", ""),
+                  "confidence": verdict.get("confidence", 0), "score": verdict.get("score", 0), "error": ""}
+        entry = next((item for item in done if item.get("sha256") == record["sha256"]), {})
+        return ({"status": "unpacked by a learned recipe", "packer": "known to the knowledge base ({0})".format(entry.get("id") or "learned recipe"),
+                 "method": "learned", "via": via, "file": path.name, "recipe": entry.get("id", "")}, [record])
+    return None
+
+
 def _dynamic_image(case: Path) -> Optional[Path]:
     """The main-image dump of an earlier, confirmed mal_unpack run ([DYNAMIC]): the largest PE it dumped, or None."""
     from engine.unpack import static_unpack
@@ -448,8 +477,11 @@ def _packed_wrapper(config: Dict[str, Any], case: Path, copy: Path, original: st
     tag = str(unpacked.get("tag") or "[EMULATED]") if emulated else ""
     if unpacked.get("method") == "dynamic":
         tag = str(unpacked.get("tag") or "[DYNAMIC]")
+    if unpacked.get("method") == "learned":
+        tag = "(static, {0})".format(unpacked.get("recipe") or "learned recipe")
     how = "{0}{1}".format(unpacked.get("packer") or "packer", " stub emulated " + tag if emulated else
-                          " dumped by mal_unpack " + tag if unpacked.get("method") == "dynamic" else " unpacked statically")
+                          " dumped by mal_unpack " + tag if unpacked.get("method") == "dynamic" else
+                          " decrypted by a learned recipe " + tag if unpacked.get("method") == "learned" else " unpacked statically")
     keys = ("classification", "subtype", "confidence", "score", "band", "band_label", "family_hints", "evidence",
             "confidence_factors", "language", "hidden_indicators", "final_payloads", "fingerprint_matches")
     verdict = {key: shown[key] for key in keys if key in shown}
@@ -689,14 +721,13 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
     # packed and not unpacked (no consent for the emulated unpack yet, or a custom crypter that needs mal_unpack): the
     # stub is not analysed (no Ghidra on it); rule hits and statically recovered payloads are still reported
     hold = _hold_for_unpack(config, copy, pe, unpacked, rules) if case.name not in ANALYSE_STUB else {}
-    if hold:
-        try:   # an active learned recipe of this family decodes the payload statically: no unpack needed, analyse it
-            from engine.knowledge import recipes as learned_lib
-
-            if learned_lib.apply(case, copy.read_bytes())[0]:
-                hold = {}
-        except Exception as exc:  # never blocks the verdict
-            timings["learned_recipes_error"] = "{0}: {1}".format(type(exc).__name__, str(exc)[:200])
+    if hold and not early:
+        # the knowledge base knows this packer / crypter: an active learned recipe decrypts the program statically, so
+        # it is analysed in full as the unpacked child and decides the verdict (no unpack, no approval, no stub analysis)
+        decoded = _learned_unpack(case, copy, cases_dir, rescan, chain, timings)
+        if decoded:
+            decoded[0]["packer"] = str(hold.get("packer") or "packer")
+            return _packed_wrapper(config, case, copy, original, hashes, extras, decoded[0], decoded[1], timings, chain)
     if hold and not early:
         return _packed_pending(config, case, copy, original, hashes, extras, hold, rules, peeled, pe, timings, cases_dir,
                                rescan, chain)
