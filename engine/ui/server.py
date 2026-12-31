@@ -88,7 +88,14 @@ def case_detail(sha: str) -> Dict[str, Any]:
     rules = [{"name": item.name, "text": _text(item)} for item in sorted((case / "yara").glob("*.yar"))] if (case / "yara").is_dir() else []
     check = _read(case / "yara" / "yara.json")
     iocs = _read(case / "ioc.json").get("indicators") or []
-    return {"sha256": sha, "triage": _text(case / "triage.md"), "report_md": _text(case / "report.md"),
+    verdict = _read(case / "verdict.json")
+    ai = {"runs": (_read(case / "ai.json").get("runs") or [])[-10:],
+          "findings": verdict.get("ai_findings") or [], "rationale": verdict.get("model_rationale") or "",
+          "local": verdict.get("local_verdict") or {}, "raised": verdict.get("ai_raised") is True,
+          "refined": verdict.get("ai_refined") is True}
+    report = case / "report.md"
+    stale = report.is_file() and (case / "ai.json").is_file() and (case / "ai.json").stat().st_mtime > report.stat().st_mtime
+    return {"sha256": sha, "triage": _text(case / "triage.md"), "report_md": _text(report), "report_stale": stale, "ai": ai,
             "yara": rules, "yara_check": check, "iocs": [item for item in iocs if isinstance(item, dict)][:2000]}
 
 
@@ -382,8 +389,22 @@ class Queue:
                 record.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
             except OSError:
                 pass
+        if job["kind"] == "ai" and not failed and not job.get("cancel") and (CASES / job["case"] / "report.md").is_file():
+            # the report shows the AI's findings: rebuild one that exists so its tab is not left behind
+            self._line(job, "rebuilding report.md with the AI findings")
+            try:
+                batch.run_tree([sys.executable, "-I", str(ROOT / "ai_tool.py"), "report", job["case"]], 600)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
         self._finish(job, state="error" if failed else "done", output=output[-6000:],
                      error="exit {0}".format(done.returncode) if failed else "")
+
+    def drop_cases(self, shas: List[str]) -> None:
+        """Forget finished jobs of deleted cases (live ones are kept: a running job is cancelled, not hidden)."""
+        gone = set(shas)
+        with self._lock:
+            self.jobs = [item for item in self.jobs if item["state"] in _LIVE or not (
+                item.get("case") in gone or (item.get("sample") and Path(item["sample"]).parent.name in gone))]
 
     def _summary(self, group: Optional[str]) -> None:
         if not group:
@@ -753,6 +774,7 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int],
                     shas = [str(item).lower() for item in body.get("sha256s") or [] if isinstance(item, str)]
                 result = delete_cases(shas, jobs.busy_cases())
                 library.forget(result["removed"])
+                jobs.drop_cases(result["removed"])
                 self._json(result)
             elif path == "/api/action":
                 self._action(body)

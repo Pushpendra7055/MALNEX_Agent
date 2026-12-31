@@ -513,7 +513,7 @@ function renderCases() {
 }
 
 // Result tabs and highlighters follow the IDA AI Malware Analyst plugin (TAB_COLORS, OutputHighlighter, YaraHighlighter).
-const TABS = [["Summary", "#2D7FF9"], ["Triage", "#12A594"], ["Report", "#8E6CEF"], ["YARA", "#F76B15"], ["Indicators", "#F5A524"], ["Children", "#E5484D"], ["Actions", "#0EA5E9"]];
+const TABS = [["Summary", "#2D7FF9"], ["Triage", "#12A594"], ["Report", "#8E6CEF"], ["YARA", "#F76B15"], ["Indicators", "#F5A524"], ["Children", "#E5484D"], ["AI", "#D946EF"], ["Actions", "#0EA5E9"]];
 const HL_OUTPUT = [
   [/\b(MALWARE|Malicious|malicious)\b/, "var(--malware)", true],
   [/\b(PUP\/PUA|SUSPICIOUS-INCONCLUSIVE|INCONCLUSIVE|Suspicious|suspicious|PUP)\b/, "var(--pup)", true],
@@ -612,8 +612,9 @@ function renderPane(item) {
     pane.innerHTML = text ? tools("Copy Markdown") + `<pre class="out">${highlight(text, HL_OUTPUT)}</pre>` : `<div class="empty">no triage.md in this case</div>`;
   } else if (detail.tab === "Report") {
     text = data.report_md || "";
+    const old = data.report_stale ? `<div class="miss">made before the last AI run &middot; <a href="#" id="rebuild">Rebuild report</a> to include its findings</div>` : "";
     pane.innerHTML = text
-      ? `<div class="links"><a href="/case/${esc(item.sha256)}/report.html" target="_blank" rel="noopener">Open HTML report</a><a href="#" class="copy" data-label="Copy Markdown">Copy Markdown</a></div><pre class="out">${highlight(text, HL_OUTPUT)}</pre>`
+      ? old + `<div class="links"><a href="/case/${esc(item.sha256)}/report.html" target="_blank" rel="noopener">Open HTML report</a><a href="#" class="copy" data-label="Copy Markdown">Copy Markdown</a></div><pre class="out">${highlight(text, HL_OUTPUT)}</pre>`
       : `<div class="empty">no report yet &middot; use "Make report" on the Summary tab</div>`;
   } else if (detail.tab === "YARA") {
     const check = data.yara_check || {};
@@ -631,12 +632,33 @@ function renderPane(item) {
     pane.innerHTML = iocs.length ? tools("Copy CSV") + `<div class="tablewrap"><table><thead><tr><th>Kind</th><th>Value (defanged)</th><th>Source</th><th>Tag</th></tr></thead><tbody>${
       iocs.map((ioc) => `<tr><td class="mono">${esc(ioc.kind)}</td><td class="mono" style="color:var(--text)">${esc(ioc.defanged || ioc.value)}</td><td>${esc(ioc.source)}</td><td>${highlight("[" + (ioc.tag || "") + "]", HL_OUTPUT)}</td></tr>`).join("")}</tbody></table></div>`
       : `<div class="empty">no indicators &middot; make the report first (it writes ioc.json)</div>`;
+  } else if (detail.tab === "AI") {
+    const ai = data.ai || { runs: [], findings: [] };
+    const runs = ai.runs.slice().reverse();
+    if (!runs.length && !ai.findings.length) {
+      pane.innerHTML = `<div class="empty">no AI investigation yet &middot; start one on the Actions tab (its progress shows there; the result lands here, on Summary and in the report)</div>`;
+    } else {
+      const local = ai.local && ai.local.classification ? `<dt>Local verdict</dt><dd>${badge(ai.local.classification)} ${esc(ai.local.subtype || "")} &middot; score ${esc(ai.local.score)}</dd>` : "";
+      const outcome = ai.raised ? '<b style="color:var(--malware)">raised the verdict</b>' : ai.refined ? "named the file (same class, AI-refined subtype)" : "kept the local verdict";
+      const findings = ai.findings.length ? `<div class="tablewrap"><table><thead><tr><th>Tag</th><th>Behaviour</th><th>Description</th><th>Evidence</th></tr></thead><tbody>${
+        ai.findings.map((f) => `<tr><td>${highlight("[" + (f.tag || "") + "]", HL_OUTPUT)}</td><td>${esc(f.behaviour || "")}</td><td>${highlight(f.description || "", HL_OUTPUT)}</td><td class="mono">${esc((f.evidence || []).join("; "))}</td></tr>`).join("")}</tbody></table></div>` : "";
+      const log = runs.map((run) => `<div class="links" style="margin:8px 0 2px"><span class="mono">${esc(run.at || "")}</span><span class="kind">${esc(run.source || (run.turns ? run.turns.length + " turn(s)" : ""))}</span>${run.raised ? '<span class="badge MALWARE">raised</span>' : ""}<span>${esc(run.stopped || run.note || "")}</span></div>${
+        (run.turns || []).filter((turn) => turn.error).map((turn) => `<div class="miss">turn ${esc(turn.turn)}: ${esc(turn.error)}</div>`).join("")}${
+        run.triggers && run.triggers.length ? `<div class="hint">triggers: ${esc(run.triggers.join("; "))}</div>` : ""}`).join("");
+      pane.innerHTML = `<dl><dt>Current verdict</dt><dd>${badge(item.final)} ${esc(item.subtype || "")}</dd>${local}<dt>AI outcome</dt><dd>${outcome}</dd>
+        ${ai.rationale ? `<dt>AI rationale</dt><dd>${highlight(ai.rationale, HL_OUTPUT)}</dd>` : ""}</dl>${findings}<h4 style="margin:14px 0 4px">Runs</h4>${log}
+        <div class="hint">AI findings are checked against the case: tags show [CONFIRMED] (cited evidence exists), [INFERRED] or [HYPOTHESIS]</div>`;
+    }
   } else if (detail.tab === "Children") {
     const kids = item.children || [];
     pane.innerHTML = kids.length ? `<div class="tablewrap"><table><thead><tr><th>Engine class</th><th>Type</th><th>Found via</th><th>SHA-256</th></tr></thead><tbody>${
       kids.map((child) => `<tr class="click" data-sha="${esc(child.sha256)}"><td>${badge(ENGINE_CLASS[child.classification] || child.classification || "ERROR")}</td><td>${esc(child.subtype || "")}</td><td>${esc(child.via || "")}</td><td class="mono">${esc(String(child.sha256 || "").slice(0, 16))}&hellip;</td></tr>`).join("")}</tbody></table></div><div class="hint">click a child to open its own case</div>`
       : `<div class="empty">no embedded or decrypted files were triaged as child cases</div>`;
   }
+  if ($("rebuild")) $("rebuild").onclick = async (event) => {
+    event.preventDefault(); event.target.textContent = "working\u2026";
+    try { await api("/api/report", { sha256: item.sha256 }); detail.modified = -1; await refresh(); renderDetailAgain(); } catch (error) { say(error.message, true); }
+  };
   if ($("saverule")) $("saverule").onclick = async (event) => {
     event.preventDefault();
     try { await api("/api/action", { kind: "yara", sha256: item.sha256 }); say("rule check and save queued (compile, sample, clean corpus)"); refresh(); }

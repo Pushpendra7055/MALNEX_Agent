@@ -154,7 +154,7 @@ they are copied to `inbox\` and queued. The samples are never run.
   at once, each in its own process. The suggested number comes from CPU and RAM (about 4 GB per Ghidra export).
 - **Cancel / Remove:** *Cancel* on a queued sample takes it out of the queue; on a running one it ends the whole process
   tree (Ghidra included). *Remove* drops a finished job from the list. *Cancel all* stops everything; *Delete* / *Clear
-  all* remove cases with their files.
+  all* remove cases with their files, and their finished jobs from the queue.
 - **Reuse:** a sample already analysed with the same engine, rules and learned data is shown from its last run at once
   (tagged *cached*); *re-run Ghidra* or the case's *Re-triage* analyses it again.
 - **Options:** static unpacking and deobfuscation (UPX, carving, decode recipes, de4dot) are part of every triage.
@@ -163,6 +163,9 @@ they are copied to `inbox\` and queued. The samples are never run.
   each provider's sign-in state with *Sign in* / *Sign out* / *Test*: Claude Code, Codex and Gemini CLI open their own
   browser login, ChatGPT its browser OAuth; API-key providers read the key from the environment (malnex stores none).
   `?settings=1` opens the panel.
+- **AI tab of a case:** the result of each AI investigation: the verdict before and after, the AI's findings with their
+  tags and evidence, its rationale and every run (triggers, turns, errors). Summary updates by itself when a run ends; an
+  existing report is rebuilt with the AI findings, and an older one says *made before the last AI run*.
 - **Live progress:** a queued or running action shows on the case's Actions tab as a card with its state, elapsed time,
   a bar (the AI's *turn i/n*) and its latest output lines; its button reads *Investigating… N s* until it ends. Pressing it
   again does not queue a second run: it says the investigation is already queued or running.
