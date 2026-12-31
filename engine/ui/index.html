@@ -130,7 +130,7 @@
   button:disabled { opacity: .5; cursor: default; }
   #go { width: 100%; padding: 11px; font-size: 14px; }
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
-  .msg { font: 12px var(--mono); color: var(--muted); margin-top: 9px; min-height: 16px; }
+  .msg { font: 12px var(--mono); color: var(--muted); margin-top: 9px; min-height: 16px; overflow-wrap: anywhere; }
   .msg.err { color: var(--error); }
 
   /* ---------- stat cards ---------- */
@@ -271,7 +271,7 @@
   .chip.wait { color: var(--cyan); border-color: var(--cyan); animation: pulse 1.2s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .45; } }
   .toasts { position: fixed; right: 22px; bottom: 22px; z-index: 60; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
-  .toast { pointer-events: auto; max-width: 380px; padding: 11px 14px 11px 16px; border-radius: 12px; font-size: 13px; color: var(--text);
+  .toast { pointer-events: auto; max-width: 380px; overflow-wrap: anywhere; padding: 11px 14px 11px 16px; border-radius: 12px; font-size: 13px; color: var(--text);
            background: var(--panel-solid); border: 1px solid var(--line2); box-shadow: 0 14px 34px rgba(0, 0, 0, .35);
            border-left: 3px solid var(--cyan); transform: translateX(24px); opacity: 0; transition: transform .3s cubic-bezier(.2, .9, .3, 1.2), opacity .25s ease; }
   .toast.err { border-left-color: var(--rose); }
@@ -407,8 +407,15 @@ async function api(path, body, raw) {
   if (!response.ok) throw new Error(data.error || response.statusText);
   return data;
 }
+let sayTimer = 0;
 function say(text, error) { const m = $("msg"); m.textContent = text; m.className = "msg" + (error ? " err" : "");
-  if (!String(text).endsWith("\u2026")) toast(text, error); }   // progress lines ("copying ...") stay in the status line
+  clearTimeout(sayTimer);
+  if (String(text).endsWith("\u2026")) return;   // progress lines ("copying ...") stay until the next line replaces them
+  toast(text, error);
+  // a finished message clears itself: the Queue panel shows the job from here on
+  sayTimer = setTimeout(() => { if (m.textContent === text) { m.textContent = ""; m.className = "msg"; } }, error ? 15000 : 6000); }
+// a case's display name: its file name, or the first 12 characters of a bare SHA-256
+function shortName(name) { return /^[0-9a-f]{64}$/i.test(String(name || "")) ? String(name).slice(0, 12) + "\u2026" : String(name || ""); }
 function toast(text, error) {
   if (!text) return;
   let box = document.querySelector(".toasts");
@@ -726,8 +733,8 @@ function renderActions(item, pane) {
       button.disabled = true;
       try {
         const reply = await api("/api/action", body);
-        if (reply.already) { toast(`${KIND[kind]} is already ${reply.already} for ${item.name} (job #${reply.queued})`); }
-        else say(`${KIND[kind]} queued for ${item.name}`);
+        if (reply.already) { toast(`${KIND[kind]} is already ${reply.already} for ${shortName(item.name)} (job #${reply.queued})`); }
+        else say(`${KIND[kind]} queued for ${shortName(item.name)}`);
         await refresh();
       } catch (error) { say(error.message, true); }
       renderLive(item);
