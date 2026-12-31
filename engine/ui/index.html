@@ -134,14 +134,15 @@
   .msg.err { color: var(--error); }
 
   /* ---------- stat cards ---------- */
-  .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 14px; }
+  .stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
   .stat { --c: var(--cyan); position: relative; overflow: hidden; text-align: left; padding: 10px 12px 10px 15px; border-radius: 11px; cursor: pointer;
           background: color-mix(in srgb, var(--c) 7%, var(--panel2)); border: 1px solid color-mix(in srgb, var(--c) 28%, var(--line)); color: var(--text);
           transition: transform .15s, box-shadow .25s, border-color .2s; }
   .stat:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 8px 24px color-mix(in srgb, var(--c) 22%, transparent); }
   .stat.on { border-color: var(--c); box-shadow: 0 0 0 1px var(--c), 0 0 20px color-mix(in srgb, var(--c) 30%, transparent); }
   .stat::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--c); box-shadow: 0 0 10px var(--c); }
-  .stat .k { font: 700 10.5px var(--mono); letter-spacing: 1.3px; color: var(--c); text-transform: uppercase; }
+  .stat .k { font: 700 10.5px var(--mono); letter-spacing: 1.3px; color: var(--c); text-transform: uppercase;
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .stat .v { font: 700 26px/1.15 var(--mono); color: var(--text); margin-top: 2px; }
   .stat.all { --c: var(--cyan); } .stat.MALWARE { --c: var(--malware); } .stat.PUP { --c: var(--pup); }
   .stat.INCONCLUSIVE { --c: var(--inconclusive); } .stat.PACKED { --c: var(--violet); } .stat.CLEAN { --c: var(--clean); }
@@ -329,7 +330,7 @@
   .act.danger { border-color: color-mix(in srgb, var(--rose) 40%, var(--line)); }
   .act.danger button { background: linear-gradient(135deg, #e11d48, #8b5cf6); }
   footer { padding: 0 26px 20px; font: 11px var(--mono); color: var(--faint); }
-  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(3, 1fr); } }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } .stats { gap: 6px; } .stat { padding: 8px 8px 8px 11px; } .stat .k { font-size: 10px; letter-spacing: .4px; } }
 </style>
 </head>
 <body>
