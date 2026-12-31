@@ -105,8 +105,9 @@ def _unpack_step(reason: str, protector: str = "") -> str:
         return "extract the embedded files and triage each one"
     if "visual basic" in low:
         return "decompile the VB6 p-code / native code with a VB decompiler"
-    return ("find the key or decoder in the code, add it to peel.keys_hex or write a recipe, and re-run; a memory dump is "
-            "[DYNAMIC] and needs the analyst's consent")
+    return ("dump it after it unpacks itself: case \u203a Actions \u203a Run mal_unpack on an isolated VM with a snapshot "
+            "([DYNAMIC], confirm this sample; it stops as soon as the unpacked code appears); or find the key or decoder in "
+            "the code and write a decode recipe")
 
 
 def _launcher(evidence: List[tuple]) -> str:
@@ -176,6 +177,18 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
         reason = "no verdict was produced for this file" + (": " + str(verdict["error"]) if verdict.get("error") else "")
         step = "check the case logs and re-run the triage"
     image = _unpacked_child(verdict)
+    pending = _pending_unpack(verdict) if image is None else ""
+    if pending:
+        # a known packer that was not unpacked: what was analysed is its stub, not the program
+        step = ("unpack it: case \u203a Actions \u203a Unpack by emulation (confirm this sample), or turn on Settings \u203a "
+                "Unpack known packers by emulation; the unpacked program then decides the verdict")
+        if final in (MALWARE, PUP):
+            warnings.insert(0, "packed with {0} and not unpacked: the program itself was not analysed yet".format(pending))
+        else:
+            final, reason = INCONCLUSIVE, ("packed with {0} and not unpacked: only the packer stub was analysed, which says "
+                                           "nothing about the program").format(pending)
+            warnings = [item for item in warnings if not item.startswith(_PACKED_WARNINGS)]
+            warnings.insert(0, "not clean: the packed program was not analysed")
     if image is not None and final not in (MALWARE, PUP):
         # a whole-file unpack (UPX): the parent is this same program, packed. Its verdict is the unpacked program's
         # (a MALWARE or PUP child already raised the parent in children.combine)
@@ -199,6 +212,17 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
 
 ENGINE_TO_FINAL = {"MALWARE": MALWARE, "PUP/PUA": PUP, "PUP": PUP, "LEGITIMATE": CLEAN, "SUSPICIOUS-INCONCLUSIVE": INCONCLUSIVE}
 _PACKED_WARNINGS = ("not clean: nothing malicious was seen", "the file looks packed", "installer / wrapper")
+
+
+def _pending_unpack(verdict: Dict[str, Any]) -> str:
+    """The known packer whose emulated unpack did not happen (no consent, gate, failure), or ""."""
+    unpack = verdict.get("static_unpack") if isinstance(verdict.get("static_unpack"), dict) else {}
+    packer = str(unpack.get("packer") or "")
+    if not packer or packer in VIRTUALIZERS or str(unpack.get("status") or "").startswith("unpacked"):
+        return ""
+    if packer == "UPX" and unpack.get("method") != "emulated":
+        return ""   # upx -d failed and no emulated fallback was tried: the UPX note already says so
+    return packer
 
 
 def _unpacked_child(verdict: Dict[str, Any]) -> Optional[Dict[str, Any]]:

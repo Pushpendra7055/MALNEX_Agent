@@ -39,7 +39,7 @@ def _read(path: Path) -> dict:
         return {}
 
 
-def retriage(case: Path) -> dict:
+def retriage(case: Path, extra: tuple = ()) -> dict:
     """run_triage.py --fresh on the case's own copy: every step runs again against today's rules, recipes and learned
     data; only the Ghidra export (the code does not change) and unchanged child cases are reused. The reply says what
     changed against the last analysis."""
@@ -49,7 +49,7 @@ def retriage(case: Path) -> dict:
     old_hits = _hits(case)
     started = time.monotonic()
     print("[retriage] analysing again with the current rules (Ghidra export kept)", file=sys.stderr, flush=True)
-    done = subprocess.run([sys.executable, "-I", str(ROOT / "run_triage.py"), str(case / "sample.bin"), "--fresh"],
+    done = subprocess.run([sys.executable, "-I", str(ROOT / "run_triage.py"), str(case / "sample.bin"), "--fresh", *extra],
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
     verdict = _read(case / "verdict.json")
     try:
@@ -135,12 +135,12 @@ def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="malnex unpacking")
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("status", "upx", "dynamic", "emulate", "retriage"):
+    for name in ("status", "upx", "dynamic", "emulate", "emuunpack", "retriage"):
         item = sub.add_parser(name)
         item.add_argument("case")
         if name in ("upx", "dynamic"):
             item.add_argument("--no-retriage", action="store_true")
-        if name in ("dynamic", "emulate"):
+        if name in ("dynamic", "emulate", "emuunpack"):
             item.add_argument("--confirm", required=True, help="the sample's full SHA-256: the analyst's confirmation")
         if name == "dynamic":
             item.add_argument("--snapshot-taken", action="store_true", help="a revertible VM snapshot was taken")
@@ -161,6 +161,17 @@ def main() -> int:
     if args.command == "retriage":
         show(retriage(case))
         return 0
+    if args.command == "emuunpack":
+        # the analyst confirmed this sample: its known packer's stub is emulated up to the OEP in a re-triage
+        # (run_triage.py --emulate-unpack; the worker checks the confirmation and the gate again)
+        if args.confirm.strip().lower() != case.name:
+            show({"refused": "the confirmation names another sample (pass this case's full SHA-256)"})
+            return 2
+        result = retriage(case, ("--emulate-unpack",))
+        verdict = _read(case / "verdict.json")
+        result["unpack"] = {key: (verdict.get("static_unpack") or {}).get(key) for key in ("packer", "status", "tag", "oep_rva", "imports")}
+        show(result)
+        return 0 if str(result["unpack"].get("status") or "").startswith("unpacked") else 1
     if args.command == "upx":
         result = static_unpack.upx(config, case)
         if result.get("status") == "unpacked" and not args.no_retriage:

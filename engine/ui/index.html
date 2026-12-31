@@ -390,7 +390,7 @@ const token = "{{TOKEN}}";
 const link = new URLSearchParams(location.search);          // optional deep link: ?case=<sha256>&tab=<name>
 if (location.search) history.replaceState(null, "", "/");   // keep the token out of the address bar (the cookie carries it)
 const state = { cases: [], jobs: [], selected: "", verdict: "", seen: new Set(), first: true, staged: [], gates: null, workers: 1, suggested: 1 };
-const KIND = { triage: "", yara: "YARA", ai: "AI", upx: "UPX", emulate: "EMULATED", dynamic: "DYNAMIC", retriage: "RE-TRIAGE" };
+const KIND = { triage: "", yara: "YARA", ai: "AI", upx: "UPX", emulate: "EMULATED", emuunpack: "UNPACK", dynamic: "DYNAMIC", retriage: "RE-TRIAGE" };
 const $ = (id) => document.getElementById(id);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const VERDICTS = ["MALWARE", "PUP", "INCONCLUSIVE", "CLEAN"];
@@ -700,6 +700,9 @@ function renderActions(item, pane) {
     <div class="act"><h4><span class="tag on">STATIC</span>Re-triage</h4>
       <p>Triage again with today's rules and recipes. Static unpacking (UPX, layer peel, carving, decode recipes, de4dot) runs in every triage by itself; what it recovers becomes a child case.</p>
       <button type="button" data-act="retriage">Re-triage</button></div>
+    ${item.packer && !/^unpacked/.test(item.unpack_status || "") ? `<div class="act danger"><h4><span class="tag lock">EMULATED</span>Emulated unpack &middot; ${esc(item.packer)}</h4>
+      <p>Packed with <b>${esc(item.packer)}</b> and not unpacked yet${/auto_unpack is off/.test(item.unpack_status || "") ? " (no consent for this sample)" : (item.unpack_status ? ": " + esc(item.unpack_status) : "")}. Emulates only the packer stub up to the original entry point and stops there (the program itself never runs), rebuilds the unpacked program and analyses it statically; the packed file then takes its verdict.</p>${missing(gates.emulation.missing)}${risk(gates.emulation.risk)}
+      <button type="button" data-act="emuunpack"${gates.emulation.ready ? "" : " disabled"}>Unpack by emulation</button></div>` : ""}
     <div class="act danger"><h4><span class="tag lock">EMULATED</span>Speakeasy emulation</h4>
       <p>Emulates the module (no real execution). Allowed only behind the isolation gate, for this one sample.</p>${missing(gates.emulation.missing)}${risk(gates.emulation.risk)}
       <button type="button" data-act="emulate"${gates.emulation.ready ? "" : " disabled"}>Emulate</button></div>
@@ -708,7 +711,7 @@ function renderActions(item, pane) {
       <input type="text" id="a_export" placeholder="DLL only: export to call (default: first export, else #1)" spellcheck="false">
       <label><input type="checkbox" id="a_snap"> a revertible VM snapshot was taken</label>
       <button type="button" data-act="dynamic"${gates.dynamic.ready ? "" : " disabled"}>Run mal_unpack</button></div>
-  </div><div class="hint">SHA-256 of this case: <span class="mono">${esc(item.sha256)}</span> &middot; actions run in the queue and can be cancelled there; Emulate and mal_unpack ask you to confirm this sample</div>${history}`;
+  </div><div class="hint">SHA-256 of this case: <span class="mono">${esc(item.sha256)}</span> &middot; actions run in the queue and can be cancelled there; Emulated unpack, Emulate and mal_unpack ask you to confirm this sample</div>${history}`;
   pane.insertAdjacentHTML("afterbegin", `<div id="livebox"></div>`);
   renderLive(item);
   if ($("a_settings")) $("a_settings").onclick = (event) => { event.preventDefault(); openSettings(); };
@@ -717,9 +720,12 @@ function renderActions(item, pane) {
       const kind = button.dataset.act;
       const body = { kind, sha256: item.sha256 };
       if (kind === "ai") { if (!(await ensureAi())) return; body.provider = $("a_provider").value; }
-      if (kind === "emulate" || kind === "dynamic") {   // the analyst confirms this one sample; the gate checks it again
+      if (kind === "emulate" || kind === "emuunpack" || kind === "dynamic") {   // the analyst confirms this one sample; the gate checks it again
         if (kind === "dynamic" && !$("a_snap").checked) { say("tick \"a revertible VM snapshot was taken\" first: mal_unpack runs the sample", true); return; }
-        const yes = await ask(kind === "emulate"
+        const yes = await ask(kind === "emuunpack"
+          ? { title: "Unpack this sample by emulation?", ok: "Unpack", cancel: "Cancel",
+              text: `Speakeasy emulates only the ${item.packer} stub and stops at the original entry point: the program itself never runs, and any file, registry, network or process call stops the emulation. The unpacked program is then analysed statically. Results are tagged [EMULATED].` + ((gates.emulation.risk || []).length ? " The network is UP (allowed in config at your own risk)." : ""), items: [item.name, item.sha256] }
+          : kind === "emulate"
           ? { title: "Emulate this sample?", ok: "Emulate", cancel: "Cancel",
               text: "Speakeasy emulates the module: nothing runs on this machine. Results are tagged [EMULATED]." + ((gates.emulation.risk || []).length ? " The network is UP (allowed in config at your own risk)." : ""), items: [item.name, item.sha256] }
           : { title: "Run this sample with mal_unpack?", ok: "Run it", cancel: "Cancel", danger: true,

@@ -68,6 +68,9 @@ def case_summary(case: Path) -> Optional[Dict[str, Any]]:
     return {"sha256": case.name, "name": Path(original.replace("\\", "/")).name if original else case.name[:16],
             "original_path": original, "md5": hashes.get("md5", ""), "size": hashes.get("size"),
             "kind": facts.get("kind") or facts.get("route") or "",
+            # the packer the triage found and what became of its unpack (Actions: Emulated unpack)
+            "packer": str((verdict.get("static_unpack") or {}).get("packer") or ""),
+            "unpack_status": str((verdict.get("static_unpack") or {}).get("status") or ""),
             "children": [{"sha256": item.get("sha256"), "classification": item.get("classification"),
                           "subtype": item.get("subtype"), "via": item.get("via")} for item in verdict.get("children") or []],
             "files": [name for name in CASE_FILES if (case / name).is_file()],
@@ -200,7 +203,7 @@ class Library:
         return output
 
 
-ACTIONS = ("triage", "ai", "upx", "emulate", "dynamic", "retriage", "yara")
+ACTIONS = ("triage", "ai", "upx", "emulate", "emuunpack", "dynamic", "retriage", "yara")
 AI_PROVIDERS = ("claude_code", "codex", "gemini_cli", "chatgpt", "gemini", "openai", "claude")
 _LIVE = ("queued", "running")
 
@@ -215,7 +218,7 @@ def _action_command(job: Dict[str, Any]) -> List[str]:
         command = python + [str(ROOT / "ai_tool.py"), "investigate", sha, "--request"]
         return command + (["--provider", job["provider"]] if job.get("provider") else [])
     command = python + [str(ROOT / "unpack_tool.py"), job["kind"], sha]
-    if job["kind"] in ("emulate", "dynamic"):
+    if job["kind"] in ("emulate", "emuunpack", "dynamic"):
         command += ["--confirm", job["confirm"]]           # typed by the analyst, checked again by the gate
     if job["kind"] == "dynamic" and job.get("snapshot"):
         command.append("--snapshot-taken")
@@ -886,7 +889,7 @@ def make_handler(token: str, jobs: Queue, library: Library, port_box: List[int],
                     self._json({"error": "unknown AI provider"}, 400)
                     return
                 values["provider"] = provider
-            if kind in ("emulate", "dynamic"):
+            if kind in ("emulate", "emuunpack", "dynamic"):
                 confirm = str(body.get("confirm") or "").strip().lower()
                 if confirm != sha:   # the analyst confirms this very sample (the gate checks it again)
                     self._json({"error": "type or paste the sample's full SHA-256 to confirm"}, 400)
