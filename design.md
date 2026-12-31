@@ -64,7 +64,7 @@ Version 0.1, 2026-12-24.
    L3 Local verdict ------------------------ local
               |  borderline? hidden payload? unknown decoder?
    L4 AI investigation --------------------- AI (Ghidra MCP + engine tools)
-   writes recipes -> engine runs them -> evidence check -> may only raise verdict
+   writes recipes -> engine runs them -> evidence check -> raises the verdict (or clears SUSPICIOUS, checked)
               |
    L5 Unpack / deobfuscate loop ------------ local (+AI recipes)
    new layer validated -> back to L0 for that layer
@@ -221,7 +221,8 @@ The AI gets:
 
 Guardrails:
 - **Evidence check.** Every claim must cite an address inside an analysed function, a known string, a resolved API or an import. Claims that fail the check are downgraded to `[HYPOTHESIS]` and do not count toward the verdict.
-- **The AI can only raise the verdict.** To reach MALWARE it needs either two or more validated observed findings or one decisive behaviour with two or more evidence lines.
+- **The AI raises the verdict; it clears only a checked SUSPICIOUS file.** To reach MALWARE it needs either two or more validated observed findings or one decisive behaviour with two or more evidence lines. It may turn a SUSPICIOUS file CLEAN only when the code is readable, the local score is under 60, its confidence is 0.7 or more, every finding is confirmed (at least two observed), nothing in the sample addresses an AI and no family rule matches (`session._ai_clean`); the case is marked AI-reviewed and needs review.
+- **INCONCLUSIVE is the last resort.** A readable SUSPICIOUS file is decided from its behaviour categories (`final_verdict._decided`): malware-specific behaviour alone (credential theft, ransomware, injection, file infection, ...) or a malicious pair (persistence + network, download + evasion, ...) gives MALWARE with lower confidence, PUP behaviour gives PUP. INCONCLUSIVE stays for unreadable code, a pending unpack and suspicion that fits nothing; an AI that ran adds what it saw to the reason.
 - **The AI writes recipes, not bytes.** The engine runs the recipe, and the output is what gets reported.
 - **Budget limits:** turns, tool calls, tokens and runtime per case, from `config.ai`.
 - **Large functions** are read in overlapping windows of about 180 instructions, cut at basic-block starts, and then merged.

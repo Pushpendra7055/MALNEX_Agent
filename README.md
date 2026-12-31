@@ -50,7 +50,7 @@ VERDICT: MALWARE (92/100) | loader / crypter - confidence 90%
 |---|---|
 | 🔒 **Static by default** | The sample is copied, read and never executed. Emulation and dynamic unpacking exist only behind an isolated-VM gate plus a per-sample confirmation. |
 | ⚙️ **Tools first, tokens last** | Hashing, file typing, PE facts, packing, signatures, layer peeling, code origin and the verdict all run locally, for free. |
-| 🧠 **AI that has to show its work** | The AI writes decode *recipes*; the engine runs them. Findings without real evidence are refused, and the AI can only raise the local verdict. |
+| 🧠 **AI that has to show its work** | The AI writes decode *recipes*; the engine runs them. Findings without real evidence are refused, and the AI can only raise the local verdict (or clear a SUSPICIOUS file when every claim checks out). |
 | 🧅 **Peels layers** | Carves, decompresses, decodes and decrypts layer after layer. Every layer is rescanned, and embedded files become their own child cases. |
 | 🧬 **Ready for shape-shifters** | Overlay-free hashes plus function fingerprints that survive swapped registers, reordered blocks and junk code, for polymorphic and metamorphic samples. |
 | 🎯 **Rules you can trust** | YARA rules are built from the sample and accepted only after they hit the known samples and miss a clean corpus. |
@@ -228,7 +228,7 @@ Supports PE (native and .NET), scripts, LNK, MSI, PDF, Office documents, archive
 - The sample is **never executed, loaded or instantiated**. Analysis works on a read-only copy.
 - **No network** access to anything extracted from a sample.
 - Sample content is **data, never instructions**. Text inside a sample that addresses an AI is reported as a finding.
-- AI evidence is checked by the engine and can **only raise** a verdict.
+- AI evidence is checked by the engine and can **only raise** a verdict, except that a SUSPICIOUS file with readable code may be cleared when every finding is confirmed (marked AI-reviewed).
 - Emulation (Speakeasy, Unicorn) and `mal_unpack` are **off** and run only on a VM that
   passes an isolation check, after the analyst confirms for that sample. The network check can be waived only by the
   analyst, at their own risk: `emulation.allow_network` / `dynamic.allow_network` = true in `config\pipeline.json`, or

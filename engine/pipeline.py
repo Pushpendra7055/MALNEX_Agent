@@ -925,6 +925,8 @@ def run(sample: Path, cases_dir: Optional[Path] = None, rescan: bool = False, ch
             "assembly", "entry_point", "code_visible", "hidden_reason", "obfuscation", "findings", "payloads")}
         verdict["dotnet"]["decompiled"] = (dotnet_step.summary.get("decompiled") or {}).get("file", "")
     verdict.update(verdict_to_dict(local))
+    # the behaviour categories the evidence stands for: final_verdict decides a SUSPICIOUS file from them
+    verdict["categories"] = sorted({str(item.category).split(":", 1)[-1] for item in local.evidence if item.weight > 0})
     if table_facts.get("indicators"):
         known = {(item.get("kind"), item.get("value")) for item in verdict.get("hidden_indicators") or []}
         verdict["hidden_indicators"] = list(verdict.get("hidden_indicators") or []) + [

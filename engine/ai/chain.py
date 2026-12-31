@@ -119,7 +119,7 @@ def run(config: Dict[str, Any], case: Path, provider_override: str = "", analyst
         if recipe.get("saved"):
             _triage(target, [], step)    # the recipe layer becomes a child case of this stage
             changed = True
-        changed = changed or (bool(done.get("raised")) and target != case)
+        changed = changed or (bool(done.get("raised") or done.get("cleared")) and target != case)
         result["stages"].append({"case": target.name, "ran": done.get("ran"), "raised": done.get("raised"),
                                  "stopped": done.get("stopped") or done.get("why"), "recipes": len(recipe.get("saved") or [])})
     if changed:

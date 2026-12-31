@@ -161,6 +161,13 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
         if score >= 20:
             warnings.append("weak indicators remain (score {0}/100): {1}".format(score, top))
         step = "none" if not warnings else "review the open points in warnings"
+    elif label == "SUSPICIOUS-INCONCLUSIVE" and _decided(verdict, evidence):
+        # readable code, suspicious: the behaviour the evidence shows decides it (INCONCLUSIVE only when nothing fits)
+        final, reason, chain = _decided(verdict, evidence)
+        warnings.insert(0, "decided from the behaviour evidence ({0}), not from a family rule: lower confidence".format(chain))
+        out["confidence"] = min(int(verdict.get("confidence") or 50) + 10, 75) if final != CLEAN else 60
+        step = ("contain the file; report the IOCs; confirm with the AI investigation or a family rule" if final == MALWARE else
+                "decide by policy: allow only where the tool is wanted" if final == PUP else "none")
     elif label == "SUSPICIOUS-INCONCLUSIVE":
         ai_flag = subtype.lower().startswith("ai flagged")
         if score >= SUSPICION_SCORE or ai_flag or (evidence and evidence[0][0] >= STRONG_EVIDENCE):
@@ -208,10 +215,42 @@ def finalize(verdict: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
                 image.get("via") or "static unpack", name, child, image.get("subtype") or "see the child case")
             step = "open child case {0}: the verdict is decided there".format(name)
         warnings.insert(0, "the verdict is the unpacked program's (child case {0})".format(name))
+    if final == INCONCLUSIVE and verdict.get("model_rationale"):
+        # the AI read the case and could not decide either: what it saw is still worth showing
+        reason += " | AI: " + str(verdict["model_rationale"])[:300]
+    if verdict.get("ai_cleared") and final == CLEAN:
+        warnings.insert(0, "CLEAN from the AI review of the code (the local engine called it SUSPICIOUS): check the AI tab")
     out.update({"final": final, "reason": reason, "next_step": step, "warnings": warnings,
                 "needs_review": bool(final == INCONCLUSIVE or label == "SUSPICIOUS-INCONCLUSIVE"
                                      or (final == CLEAN and warnings and image is None))})
     return out
+
+
+#: behaviour that is malware on its own, and pairs that are malware together (categories from the evidence)
+MALICIOUS_ALONE = frozenset({"credential_theft", "keylogging", "ransomware", "crypto_clipper", "file_infector", "usb_worm",
+                             "raw_ip_downloader", "packed_dropper", "crypto_mining", "injection", "remote_control",
+                             "hacktool", "known_family_code", "evasive_code"})
+MALICIOUS_PAIRS = ({"persistence", "network"}, {"persistence", "download_execute"}, {"download_execute", "evasion"},
+                   {"surveillance", "network"}, {"privilege", "persistence"}, {"anti_debug", "network", "persistence"},
+                   {"encrypted_payload", "persistence"}, {"side_loading", "encrypted_payload"})
+PUP_PREFIX = "pup_"
+
+
+def _decided(verdict: Dict[str, Any], evidence: List[tuple]) -> Optional[tuple]:
+    """(final, reason, what decided it) for a SUSPICIOUS file from its behaviour categories, or None (nothing fits)."""
+    cats = {str(item) for item in verdict.get("categories") or ()}
+    top = "; ".join(text for _weight, text in evidence[:3])
+    subtype = str(verdict.get("subtype") or "")
+    alone = sorted(cats & MALICIOUS_ALONE)
+    pair = next((sorted(item) for item in MALICIOUS_PAIRS if item <= cats), None)
+    if alone or pair:
+        chain = ", ".join(alone or pair)
+        return MALWARE, "{0}{1} (behaviour: {2})".format(subtype + ": " if subtype and subtype != "Payload not visible" else "",
+                                                          top or "malicious behaviour", chain), chain
+    pup = sorted(item for item in cats if item.startswith(PUP_PREFIX))
+    if pup:
+        return PUP, "{0} (behaviour: {1})".format(top or "potentially unwanted behaviour", ", ".join(pup)), ", ".join(pup)
+    return None
 
 
 ENGINE_TO_FINAL = {"MALWARE": MALWARE, "PUP/PUA": PUP, "PUP": PUP, "LEGITIMATE": CLEAN, "SUSPICIOUS-INCONCLUSIVE": INCONCLUSIVE}

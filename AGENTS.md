@@ -27,7 +27,9 @@ Read `design.md` before changing the pipeline. It is the source of truth for lay
 - Run the local engine (L0-L3) first. Use the AI (L4) only on the triggers in design.md §4.
 - The AI writes recipes; the engine runs them. Report engine output, never bytes the AI produced.
 - Tag findings `[CONFIRMED]` (cite an address, offset or tool output), `[INFERRED]` or `[HYPOTHESIS]`.
-- AI evidence may only raise the local verdict. Submit a verdict with `ai_tool.py verdict <case> <reply.json> --agent <claude-code|codex|gemini-cli>`.
+- AI evidence may raise the local verdict. It may lower only a SUSPICIOUS file to CLEAN, and only when every check of
+  `engine\ai\session.py` `_ai_clean` holds (readable code, local score under 60, every finding confirmed, no text addressed
+  to an AI, no family rule); the case is then marked AI-reviewed and needs review. Submit a verdict with `ai_tool.py verdict <case> <reply.json> --agent <claude-code|codex|gemini-cli>`.
 - A YARA rule is saved only after it passes `yara_verify` (design.md §8). Every rule an AI writes or refines after an analysis
   is appended to `rules\user_rules.yar` with `ai_tool.py yara-save <case> <rule.yar>`: same design as the rules already in
   it (meta description/author "Pushpendra Bharala"/date/hash/classification/malware_type/confidence; commented strings).
