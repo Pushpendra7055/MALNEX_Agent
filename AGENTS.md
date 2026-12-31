@@ -25,7 +25,8 @@ Read `design.md` before changing the pipeline. It is the source of truth for lay
 - A YARA rule is saved only after it passes `yara_verify` (design.md §8). Every rule an AI writes or refines after an analysis
   is appended to `rules\user_rules.yar` with `ai_tool.py yara-save <case> <rule.yar>`: same design as the rules already in
   it (meta description/author "Pushpendra Bharala"/date/hash/classification/malware_type/confidence; commented strings).
-  It only appends (existing rules are never rewritten) after compile, sample-match and clean-corpus checks; setup keeps
+  It only appends (existing rules are never rewritten) after compile, sample-match and clean-corpus checks, and not for a
+  sample a user rule already matches (`--also` when the new rule deliberately covers more); setup keeps
   these rules when it refreshes the file.
 - What an investigation learned goes back to the local engine as data (`knowledge\`): a detection rule (markers, API
   chain, .NET members) or a decode recipe with a detector, via `knowledge_tool.py add rules|recipes <entry.json> --case

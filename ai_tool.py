@@ -8,7 +8,7 @@
     python -I ai_tool.py mba "<expression>"                   simplify_mba
     python -I ai_tool.py carve <case>                         carve_pe
     python -I ai_tool.py yara-verify <rules.yar> --family F [--tier T] [--no-corpus]
-    python -I ai_tool.py yara-save <case> <rule.yar> [--no-corpus]   verify and APPEND the rule to rules\\user_rules.yar
+    python -I ai_tool.py yara-save <case> <rule.yar> [--no-corpus] [--also]   verify and APPEND the rule to rules\\user_rules.yar
     python -I ai_tool.py verdict <case> <reply.json> [--agent NAME]   check an AI verdict; it can only raise the local one
     python -I ai_tool.py investigate <case> [--request] [--provider P]   use a provider (needs ai.enabled = true)
     python -I ai_tool.py report <case>                        write the report and the IOC files
@@ -103,6 +103,8 @@ def main() -> int:
     item.add_argument("case")
     item.add_argument("rule")
     item.add_argument("--no-corpus", action="store_true")
+    item.add_argument("--also", action="store_true",
+                      help="save even though a rule of user_rules.yar already matches the sample (another stage or wider coverage)")
     sub.add_parser("providers")
     for name in ("login", "logout"):
         item = sub.add_parser(name)
@@ -137,7 +139,7 @@ def main() -> int:
             from engine.yara import user_rules
 
             saved, checks, message = user_rules.append(load_config(), Path(args.rule).read_text(encoding="utf-8-sig"),
-                                                       case, corpus=not args.no_corpus)
+                                                       case, corpus=not args.no_corpus, also=args.also)
             show({"saved": saved, "message": message, "checks": checks})
             return 0 if saved else 1
         elif args.command == "triggers":

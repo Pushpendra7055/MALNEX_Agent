@@ -88,7 +88,9 @@ def _build_rule(config: Dict[str, Any], triage: Any, copy: Path, case: Path, dot
         return {"status": "skipped", "verification": "yara.auto_build is off"}
     own = [hit.rule for hit in tuple(triage.outcome.rule_scan.hits) + tuple(unpack.rule_hits) if hit.user]
     if own:
-        return {"status": "covered", "rule": own[0], "verification": "already covered by a family-pack rule"}
+        source = next((hit.source for hit in tuple(triage.outcome.rule_scan.hits) + tuple(unpack.rule_hits) if hit.rule == own[0]), "")
+        return {"status": "covered", "rule": own[0], "verification": "already covered by {0} in {1}: no new rule written".format(
+            own[0], source or "the analyst's rules")}
     try:
         local = dataclasses.replace(triage.outcome.verdict, **{
             key: verdict[key] for key in ("classification", "subtype", "confidence")})

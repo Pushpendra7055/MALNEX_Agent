@@ -95,7 +95,9 @@ def case_detail(sha: str) -> Dict[str, Any]:
           "refined": verdict.get("ai_refined") is True}
     report = case / "report.md"
     stale = report.is_file() and (case / "ai.json").is_file() and (case / "ai.json").stat().st_mtime > report.stat().st_mtime
+    covered = verdict.get("yara") if isinstance(verdict.get("yara"), dict) and verdict["yara"].get("status") == "covered" else None
     return {"sha256": sha, "triage": _text(case / "triage.md"), "report_md": _text(report), "report_stale": stale, "ai": ai,
+            "yara_covered": covered,
             "yara": rules, "yara_check": check, "iocs": [item for item in iocs if isinstance(item, dict)][:2000]}
 
 

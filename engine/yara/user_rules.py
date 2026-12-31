@@ -127,9 +127,21 @@ def _run(yara: Path, args: List[str], timeout: float = 180.0) -> Tuple[int, str,
     return verify.yara_tool._run_full([str(yara)] + args, timeout)
 
 
+def covering(config: Dict[str, Any], sample: Path, target: Path = FILE) -> List[str]:
+    """The rules of user_rules.yar that already match ``sample`` (empty when none, or when the file is missing)."""
+    from engine.yara import verify
+
+    yara = verify.executable(config)
+    if yara is None or not target.is_file() or not Path(sample).is_file():
+        return []
+    code, out, _err = _run(yara, ["-w", str(target), str(sample)], 120.0)
+    return [line.split(" ", 1)[0] for line in out.splitlines() if line.strip()] if code == 0 else []
+
+
 def append(config: Dict[str, Any], text: str, case: Optional[Path] = None, sample: Optional[Path] = None,
-           corpus: bool = True, target: Path = FILE) -> Tuple[bool, List[Dict[str, Any]], str]:
-    """(saved, checks, message)."""
+           corpus: bool = True, target: Path = FILE, also: bool = False) -> Tuple[bool, List[Dict[str, Any]], str]:
+    """(saved, checks, message). A sample that a rule of user_rules.yar already matches gets no second rule unless
+    ``also`` (a rule meant to cover more of the family or another stage, added on purpose)."""
     from engine.signatures import yara_scan
     from engine.yara import verify
 
@@ -160,6 +172,11 @@ def append(config: Dict[str, Any], text: str, case: Optional[Path] = None, sampl
         if not check("compile", code == 0, (err.strip() or "compiles").splitlines()[0][:200]):
             return False, checks, "not saved"
         sample = sample or (case / "sample.bin" if case is not None else None)
+        if sample is not None and Path(sample).is_file() and not also:
+            present = covering(config, Path(sample), target)
+            if not check("not covered yet", not present, "already matched by " + ", ".join(present[:3]) + " in user_rules.yar"
+                         if present else "no rule of user_rules.yar matches the sample yet"):
+                return False, checks, "not saved: the sample is already covered by {0} (--also adds it anyway)".format(present[0])
         if sample is not None and Path(sample).is_file():
             code, out, err = _run(yara, ["-w", str(alone), str(sample)], 120.0)
             hit = code == 0 and any(line.split(" ", 1)[0] == name for line in out.splitlines())

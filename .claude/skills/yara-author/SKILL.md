@@ -12,7 +12,8 @@ A rule is saved only after it passes the acceptance check (design.md §8). Never
 3. **Verify**: `python -I yara_tool.py verify <rules.yar> --family <family> --tier <tier>`. `--no-corpus` skips the clean-file scan: use it for quick tries only, never as the final check.
 4. **Save the sample's rule**: every rule you write or refine after an analysis goes into `rules\user_rules.yar`:
    `python -I ai_tool.py yara-save <case> <rule.yar>` (append only; author, date, hash, class filled in; compile,
-   sample match and clean corpus checked; a duplicate name is refused). Write it in the file's design: `rule
+   sample match and clean corpus checked; a duplicate name is refused, and so is a sample that a rule of
+   user_rules.yar already matches: add `--also` only when the new rule covers more on purpose, e.g. another stage or variant). Write it in the file's design: `rule
    MAL_<Win32|Win64|MSIL>_<Type>_<SHA8> : malware <tag>`, meta description / classification / malware_type / confidence /
    generalization / note, each `$s`/`$c` with a comment saying where it comes from (function @ address).
 5. **Family pack** (optional): `python -I yara_tool.py promote <case or rules.yar> --family <family> --tier <tier> [--sample <sha256>]`. `--approve-new` starts a new family or tier: ask the analyst first.

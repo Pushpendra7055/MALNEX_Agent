@@ -623,9 +623,10 @@ function renderPane(item) {
     const saved = check.saved_to_user_rules ? `<div class="msg" style="color:var(--clean)">saved to rules\\user_rules.yar: the next sample of this family is caught by this rule</div>`
       : check.save_message ? `<div class="msg">not saved to user_rules.yar: ${esc(check.save_message)} ${esc((check.save_checks || []).filter((c) => !c.ok).map((c) => c.check + ": " + c.detail).join("; "))}</div>` : "";
     const status = Object.keys(check).length ? `<div class="msg">${esc(check.status ? check.status + ": " : "")}${esc(check.verification || check.message || "")}</div>` + saved : "";
-    const save = check.file && !check.saved_to_user_rules ? `<a href="#" id="saverule">Save to user_rules.yar</a>` : "";
-    pane.innerHTML = rules.length ? `<div class="links"><a href="#" class="copy" data-label="Copy rule">Copy rule</a>${save}</div>` + status + rules.map((rule) => `<pre class="out">${highlight(rule.text, HL_YARA)}</pre>`).join("")
-      : `<div class="empty">no draft rule &middot; the engine writes one only for MALWARE without a family rule</div>`;
+    const covered = data.yara_covered ? `<div class="msg" style="color:var(--clean)">${esc(data.yara_covered.verification || "covered by " + data.yara_covered.rule)}</div>` : "";
+    const save = check.file && !check.saved_to_user_rules && !data.yara_covered ? `<a href="#" id="saverule">Save to user_rules.yar</a>` : "";
+    pane.innerHTML = rules.length ? `<div class="links"><a href="#" class="copy" data-label="Copy rule">Copy rule</a>${save}</div>` + covered + status + rules.map((rule) => `<pre class="out">${highlight(rule.text, HL_YARA)}</pre>`).join("")
+      : covered || `<div class="empty">no draft rule &middot; the engine writes one only for MALWARE that no rule of user_rules.yar or a family pack matches</div>`;
   } else if (detail.tab === "Indicators") {
     const iocs = data.iocs || [];
     text = ["kind,value,source,tag"].concat(iocs.map((ioc) => [ioc.kind, ioc.defanged || ioc.value, ioc.source, ioc.tag].join(","))).join("\n");
