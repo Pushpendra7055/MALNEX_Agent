@@ -268,6 +268,8 @@ def _child(path: Path, name: str, cases_dir: Optional[Path], rescan: bool, chain
 #: ai.enabled only allows the AI; a triage calls it only when asked (run_triage.py --ai, the UI's "AI investigation
 #: after triage", or ai.auto_after_triage = true in config)
 AI_AFTER_TRIAGE = False
+#: SHA-256 of the samples the analyst confirmed for an emulated unpack in this run (run_triage.py --emulate-unpack)
+EMULATE_CONFIRMED: set = set()
 
 _AI_FIELDS = ("ai_findings", "model_rationale", "model_evidence")
 _RAISED_FIELDS = ("classification", "subtype", "confidence", "score", "band", "band_label", "family_hints", "headline",
@@ -301,7 +303,7 @@ def _emulated_unpack(config: Dict[str, Any], case: Path, unpacked: Dict[str, Any
         packer = "UPX" if unpacked.get("packer") == "UPX" else emu_unpack.known_packer(data)
         if not packer:
             return {}
-        result = emu_unpack.auto(config, case, packer)
+        result = emu_unpack.auto(config, case, packer, case.name if case.name in EMULATE_CONFIRMED else "")
     except Exception as exc:   # never stops the triage
         return {"status": "error: {0}: {1}".format(type(exc).__name__, str(exc)[:200]), "method": "emulated"}
     result["method"] = "emulated"

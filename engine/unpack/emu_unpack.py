@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 TAG = "[EMULATED]"
+#: images of an older emulator are made again (2: a jump into a page with a few planted bytes is not the OEP)
+EMU_VERSION = 2
 #: packers whose stub restores the original code in the image (UPX too: when upx -d refuses a modified file)
 UNPACKABLE = ("UPX", "ASPack", "MPRESS", "Petite", "NsPack", "PECompact", "MaskPE", "Perplex", "y0da Crypter", "WWPack",
               "Upack", "PEBundle", "generic packer", "NeoLite", "Simple Pack", "Shrinker", "Y0da Protector")
@@ -33,6 +35,9 @@ MAX_IMAGE_INSTRUCTIONS = 60_000_000
 MIN_STUB_INSTRUCTIONS = 200    # the stub must have done some work before a jump counts as the OEP
 FAR_FROM_EP = 0x2000
 PAGE = 0x1000
+#: bytes of a page the stub must have rewritten before a jump into it counts as the OEP. A few patched bytes (ASPack
+#: plants a ``ret`` at the start of .text before it decompresses it) are the stub's own helper, not the program.
+MIN_CHANGED = 256
 #: the only APIs a packer stub needs (loading, memory, decompression, plain system facts). Any other call (files,
 #: registry, network, processes, threads, ...) is not a stub restoring code: the emulation stops at it.
 STUB_APIS = frozenset(name.lower() for name in (
@@ -66,14 +71,18 @@ def known_packer(data: bytes) -> str:
     return ""
 
 
-def allowed(config: Dict[str, Any], sample: Path) -> Tuple[bool, str, Any]:
-    """(may run, why not, gate result). auto_unpack is the analyst's consent for every sample of this step."""
+def allowed(config: Dict[str, Any], sample: Path, confirm: str = "") -> Tuple[bool, str, Any]:
+    """(may run, why not, gate result). The analyst's consent: ``confirm``, the full SHA-256 of this sample (one run,
+    run_triage.py --emulate-unpack), or emulation.auto_unpack (every sample of this step)."""
     from engine.unpack import gate
 
     settings = config.get("emulation") if isinstance(config.get("emulation"), dict) else {}
-    if settings.get("auto_unpack") is not True:
-        return False, "emulation.auto_unpack is off (Settings: unpack known packers by emulation)", None
     digest = hashlib.sha256(Path(sample).read_bytes()).hexdigest()
+    if confirm:
+        if confirm.strip().lower() != digest:
+            return False, "the confirmation names another sample", None
+    elif settings.get("auto_unpack") is not True:
+        return False, "emulation.auto_unpack is off (Settings: unpack known packers by emulation)", None
     result = gate.check(config, Path(sample), digest)
     if not result.allowed:
         return False, "emulation gate: " + "; ".join(result.reasons), result
@@ -114,9 +123,17 @@ def emulate_to_oep(data: bytes) -> Dict[str, Any]:
     entry_section = section_of(entry)
     state: Dict[str, Any] = {"count": 0, "page": -1, "oep": 0, "dump": b"", "started": time.monotonic()}
 
-    def changed(page: int) -> bool:
+    seen: Dict[int, Tuple[bytes, int]] = {}
+
+    def changed(page: int) -> int:
+        """How many bytes of this page differ from the loaded image (cached while the page stays the same)."""
         at = page - base
-        return emulator.mem_read(page, PAGE) != original[at:at + PAGE]
+        now, before = bytes(emulator.mem_read(page, PAGE)), original[at:at + PAGE]
+        if page in seen and seen[page][0] == now:
+            return seen[page][1]
+        count = 0 if now == before else sum(1 for a, b in zip(now, before) if a != b)
+        seen[page] = (now, count)
+        return count
 
     def hook(emu: Any, address: int, _size: int, *_rest: Any) -> None:
         state["count"] += 1
@@ -130,7 +147,10 @@ def emulate_to_oep(data: bytes) -> Dict[str, Any]:
         section = section_of(address)
         if section == entry_section and abs(address - entry) <= FAR_FROM_EP:
             return
-        if changed(page) and state["count"] >= MIN_STUB_INSTRUCTIONS:
+        rewritten = changed(page)
+        if rewritten and rewritten < MIN_CHANGED:
+            return   # code the stub planted (a few bytes): its own helper, still the stub at work
+        if rewritten and state["count"] >= MIN_STUB_INSTRUCTIONS:
             # written by the stub, now executed: the unpacked program starts here. Stop before it runs.
             state["oep"] = address
             state["dump"] = emulator.mem_read(base, size)
@@ -244,13 +264,16 @@ def rebuild(data: bytes, dump: bytes, base: int, oep_rva: int, symbols: Dict[int
     image[:len(headers)] = headers
     directories = source.OPTIONAL_HEADER.DATA_DIRECTORY
     #: what the unpacked program still needs from the original headers: resources, exceptions, TLS
-    needed = [directories[index].VirtualAddress for index in (2, 3, 9) if directories[index].Size]
-    stub = None   # the stub's own section (code, packed data, its import table and load config): zeroed
+    needed = [(directories[index].VirtualAddress, directories[index].VirtualAddress + directories[index].Size)
+              for index in (2, 3, 9) if directories[index].Size]
+    stub = None   # the stub's own section (code, packed data, its import table and load config): zeroed. When the
+    #             # packer keeps the program's resources / exceptions / TLS in it (NsPack), it is kept as plain data
     for section in source.sections:
         start, end = section.VirtualAddress, section.VirtualAddress + max(section.Misc_VirtualSize, section.SizeOfRawData)
-        if start <= entry_rva < end and not start <= oep_rva < end and not any(start <= rva < end for rva in needed):
+        if start <= entry_rva < end and not start <= oep_rva < end:
             stub = (start, min(end, len(image)))
-            image[stub[0]:stub[1]] = bytes(stub[1] - stub[0])
+            if not any(a < end and b > start for a, b in needed):
+                image[stub[0]:stub[1]] = bytes(stub[1] - stub[0])
     runs = _iat(bytes(image), symbols, width)
     code_size = _split_code(image, source, oep_rva, {slot for _first, items in runs for slot, _dll, _api in items})
 
@@ -305,9 +328,10 @@ def rebuild(data: bytes, dump: bytes, base: int, oep_rva: int, symbols: Dict[int
             section.Misc_VirtualSize = min(code_size, section.SizeOfRawData) if code_size else section.SizeOfRawData
             continue
         if stub is not None and start == stub[0]:
-            section.Name, section.Characteristics = b".stub\0\0\0", 0x40000040
-        elif named:   # a packer's section name on the unpacked program's data
+            section.Name, section.Characteristics = b".stub\0\0\0", 0xC0000040
+        elif named:   # a packer's section name on the unpacked program's data: data, not code
             section.Name = ".data{0}".format(number)[:8].encode("ascii").ljust(8, b"\0")
+            section.Characteristics = 0xC0000040
         section.PointerToRawData = section.VirtualAddress
         section.SizeOfRawData = max(0, end - section.VirtualAddress)
         section.Misc_VirtualSize = max(section.Misc_VirtualSize, section.SizeOfRawData)
@@ -326,12 +350,13 @@ def _worker() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--case", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--confirm", default="")
     options = parser.parse_args()
     from engine.config import load_config
 
     config, case, out = load_config(), Path(options.case), Path(options.out)
     sample = case / "sample.bin"
-    ok, why, _gate = allowed(config, sample)   # checked again in the process that emulates
+    ok, why, _gate = allowed(config, sample, options.confirm)   # checked again in the process that emulates
     if not ok:
         out.with_suffix(".json").write_text(json.dumps({"status": "refused: " + why}), encoding="utf-8")
         return 2
@@ -348,7 +373,7 @@ def _worker() -> int:
 
 # --- the pipeline step --------------------------------------------------------------------------------------------
 
-def auto(config: Dict[str, Any], case: Path, packer: str) -> Dict[str, Any]:
+def auto(config: Dict[str, Any], case: Path, packer: str, confirm: str = "") -> Dict[str, Any]:
     """Emulated unpack of the case's sample (a child process). ``{"status", "unpacked"?, ...}``; never raises."""
     import tempfile
 
@@ -360,22 +385,24 @@ def auto(config: Dict[str, Any], case: Path, packer: str) -> Dict[str, Any]:
     try:
         if sample.stat().st_size > MAX_BYTES:
             return {"status": "skipped: larger than {0} MiB".format(MAX_BYTES >> 20), "packer": packer}
-        ok, why, gate_result = allowed(config, sample)
+        ok, why, gate_result = allowed(config, sample, confirm)
     except Exception as exc:
         return {"status": "skipped: {0}".format(exc), "packer": packer}
     if not ok:
         return {"status": "skipped: " + why, "packer": packer}
     tag = getattr(gate_result, "tag", TAG) if gate_result is not None else TAG
-    if any(item.get("method") == "emulated" for item in static_unpack.load_index(case)):
-        entry = next(item for item in reversed(static_unpack.load_index(case)) if item.get("method") == "emulated")
-        if (case / static_unpack.FOLDER / str(entry.get("file"))).is_file():
-            return {"status": "unpacked (earlier run)", "packer": packer, "unpacked": dict(
-                entry, path=str(case / static_unpack.FOLDER / str(entry.get("file")))), "tag": tag}
+    earlier = [item for item in static_unpack.load_index(case) if item.get("method") == "emulated"]
+    if earlier and earlier[-1].get("emu") == EMU_VERSION and (case / static_unpack.FOLDER / str(earlier[-1].get("file"))).is_file():
+        return {"status": "unpacked (earlier run)", "packer": packer, "unpacked": dict(
+            earlier[-1], path=str(case / static_unpack.FOLDER / str(earlier[-1].get("file")))), "tag": tag}
+    if earlier:
+        static_unpack.forget(case, "emulated")
     work = Path(tempfile.mkdtemp(prefix="malnex_emuunpack_"))
     out = work / "image.bin"
     try:
         try:
-            subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), "--case", str(case), "--out", str(out)],
+            subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), "--case", str(case), "--out", str(out)]
+                           + (["--confirm", confirm] if confirm else []),
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=SECONDS)
         except subprocess.TimeoutExpired:
             return {"status": "failed: emulation timed out after {0} s".format(SECONDS), "packer": packer, "tag": tag}
@@ -392,7 +419,7 @@ def auto(config: Dict[str, Any], case: Path, packer: str) -> Dict[str, Any]:
             result["status"] = "failed: the rebuilt image is not a PE"
             return result
         entry = static_unpack.register(case, image, "emulated", "{0} stub emulated to the OEP 0x{1:X} ({2} imports rebuilt)".format(
-            packer, int(result.get("oep_rva") or 0), result.get("imports", 0)), tag=tag)
+            packer, int(result.get("oep_rva") or 0), result.get("imports", 0)), tag=tag, extra={"emu": EMU_VERSION})
         result.update(status="unpacked", unpacked=entry)
         return result
     finally:

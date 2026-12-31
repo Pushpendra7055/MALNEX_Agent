@@ -24,8 +24,15 @@ def main() -> int:
                              "unchanged case is shown from the last run")
     parser.add_argument("--ai", action="store_true",
                         help="after the local verdict, run the AI investigation when a trigger holds (needs ai.enabled)")
+    parser.add_argument("--emulate-unpack", action="store_true",
+                        help="the analyst confirms these samples for an emulated unpack of a known packer's stub "
+                             "(Speakeasy, stopped at the OEP, behind the isolation gate) [EMULATED]")
     args = parser.parse_args()
     pipeline.AI_AFTER_TRIAGE = args.ai
+    if args.emulate_unpack:
+        from engine.intake.hashing import file_hashes
+
+        pipeline.EMULATE_CONFIRMED.update(file_hashes(Path(item))["sha256"] for item in args.samples if Path(item).is_file())
     status = 0
     for sample in args.samples:
         path = Path(sample)

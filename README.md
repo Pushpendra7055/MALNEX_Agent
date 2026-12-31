@@ -184,7 +184,7 @@ they are copied to `inbox\` and queued. The samples are never run.
 - **Unpacking is part of every triage:** UPX first, statically. Other known packers (ASPack, MPRESS, PECompact, NsPack,
   Petite, ...), and UPX that `upx -d` refuses, are unpacked by emulating only the packer stub up to the original entry
   point `[EMULATED]`: Settings → *Unpack known packers by emulation* (`emulation.auto_unpack`), on a host that passes
-  the isolation gate. The unpacked program is analysed first. The packed file takes its verdict and is not analysed
+  the isolation gate, or for confirmed samples only: `run_triage.py --emulate-unpack <sample>`. The unpacked program is analysed first. The packed file takes its verdict and is not analysed
   itself; only when unpacking fails is the packed file analysed as it is. Also: layer peeling with known keys, carving, the case's and the learned decode
   recipes, and de4dot run on their own; what they recover becomes a child case (Children tab). There is no button for them.
 - **Actions tab of a case:** AI investigation, re-triage, and, behind the isolation gate, Speakeasy emulation

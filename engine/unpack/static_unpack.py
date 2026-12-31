@@ -104,13 +104,30 @@ def load_index(case: Path) -> List[Dict[str, Any]]:
         return []
 
 
-def register(case: Path, data: bytes, method: str, via: str, tag: str = "") -> Dict[str, Any]:
+def forget(case: Path, method: str) -> int:
+    """Remove the images of one method from the case (an older emulator's, to be made again). Returns how many."""
+    folder = Path(case) / FOLDER
+    index = load_index(case)
+    gone = [item for item in index if item.get("method") == method]
+    for item in gone:
+        path = folder / Path(str(item.get("file") or "-")).name
+        if path.is_file():
+            path.chmod(stat.S_IWRITE)
+            path.unlink()
+    if gone:
+        (folder / INDEX).write_text(json.dumps([item for item in index if item not in gone], indent=2), encoding="utf-8")
+    return len(gone)
+
+
+def register(case: Path, data: bytes, method: str, via: str, tag: str = "",
+             extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Save an unpacked image (read-only) and list it in the index; an image already listed is kept."""
     folder = Path(case) / FOLDER
     folder.mkdir(exist_ok=True)
     digest = hashlib.sha256(data).hexdigest()
     entry = {"file": "{0}_{1}.bin".format(method, digest[:12]), "sha256": digest, "size": len(data), "method": method,
              "via": via, "tag": tag}
+    entry.update(extra or {})
     path = folder / entry["file"]
     if not path.is_file():
         path.write_bytes(data)

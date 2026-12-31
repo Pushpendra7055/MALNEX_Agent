@@ -145,6 +145,10 @@ def main() -> int:
         if name == "dynamic":
             item.add_argument("--snapshot-taken", action="store_true", help="a revertible VM snapshot was taken")
             item.add_argument("--export", default="", help="DLL only: export rundll32 calls (default: first named export, else #1)")
+            item.add_argument("--timeout-ms", type=int, default=0,
+                              help="how long the sample runs before it is dumped and killed (default dynamic.timeout_ms)")
+            item.add_argument("--until-timeout", action="store_true",
+                              help="do not stop at the first unpacked stage: run the whole timeout, then dump (multi-stage loaders)")
     args = parser.parse_args()
     config = load_config()
     case = find_case(args.case)
@@ -171,7 +175,8 @@ def main() -> int:
             return 0
         from engine.unpack import dynamic
 
-        result = dynamic.run(config, case, args.confirm, snapshot_confirmed=args.snapshot_taken, export=args.export)
+        result = dynamic.run(config, case, args.confirm, snapshot_confirmed=args.snapshot_taken, export=args.export,
+                             timeout_ms=args.timeout_ms, until_timeout=args.until_timeout)
     except gate.GateRefused as exc:
         show({"refused": str(exc), "hint": "python -I unpack_tool.py status {0}".format(case.name[:12])})
         return 2

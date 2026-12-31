@@ -55,7 +55,8 @@ def _rundll32(machine: int) -> Path:
     return host
 
 
-def command(config: Dict[str, Any], sample: Path, target: Path, out_dir: Path, export: str = "") -> List[str]:
+def command(config: Dict[str, Any], sample: Path, target: Path, out_dir: Path, export: str = "",
+            timeout_ms: int = 0, until_timeout: bool = False) -> List[str]:
     """Argument list (nothing is started). ``target``: the copy inside the work folder (.exe, or .dll for a DLL, which
     runs in rundll32 with ``export``: the analyst's choice, else its first named export, else ordinal #1; DllMain runs
     on load either way)."""
@@ -67,14 +68,18 @@ def command(config: Dict[str, Any], sample: Path, target: Path, out_dir: Path, e
     tool = Path(str(settings.get(key, "")))
     if tool.name.lower() != "mal_unpack.exe":
         raise ValueError("dynamic.{0} must point at mal_unpack.exe".format(key))
-    timeout = max(1000, min(int(settings.get("timeout_ms", 20000)), MAX_TIMEOUT_MS))
+    # the run's own limit (unpack_tool.py dynamic --timeout-ms): the sample runs only this long, then it is dumped and killed
+    timeout = max(1000, min(int(timeout_ms or settings.get("timeout_ms", 20000)), MAX_TIMEOUT_MS))
+    # mal_unpack stops at the first suspicious sign (trigger A): a multi-stage loader is then dumped at its first stage.
+    # until_timeout (trigger T): it runs the whole timeout, then dumps what was unpacked by then
+    trigger = ["/trigger", "T"] if until_timeout else []
     if not dll:
-        return [str(tool), "/exe", str(target), "/timeout", str(timeout), "/dir", str(out_dir)]
+        return [str(tool), "/exe", str(target), "/timeout", str(timeout)] + trigger + ["/dir", str(out_dir)]
     export = (export or "").strip() or next(iter(exports(sample)), "") or "#1"
     if not re.fullmatch(r"#?\w[\w@?$.]{0,127}", export):
         raise ValueError("export names are letters, digits and _ @ ? $ . (or #ordinal)")
     return [str(tool), "/exe", str(_rundll32(machine)), "/cmd", '"{0}",{1}'.format(target, export), "/img", str(target),
-            "/timeout", str(timeout), "/dir", str(out_dir)]
+            "/timeout", str(timeout)] + trigger + ["/dir", str(out_dir)]
 
 
 def collect(out_dir: Path) -> Dict[str, Any]:
@@ -109,7 +114,7 @@ def collect(out_dir: Path) -> Dict[str, Any]:
 
 
 def run(config: Dict[str, Any], case: Path, confirm_sha256: str, snapshot_confirmed: bool = False,
-        export: str = "") -> Dict[str, Any]:
+        export: str = "", timeout_ms: int = 0, until_timeout: bool = False) -> Dict[str, Any]:
     """Runs the sample under mal_unpack on an isolated VM. Raises ``gate.GateRefused`` anywhere else."""
     case = Path(case)
     sample = case / "sample.bin"
@@ -118,7 +123,7 @@ def run(config: Dict[str, Any], case: Path, confirm_sha256: str, snapshot_confir
     try:
         dll = _machine(sample.read_bytes())[1]
         target, out = work / ("sample.dll" if dll else "sample.exe"), work / "out"
-        argv = command(config, sample, target, out, export)
+        argv = command(config, sample, target, out, export, timeout_ms, until_timeout)
         shutil.copyfile(sample, target)
         out.mkdir()
         limit = int(argv[argv.index("/timeout") + 1]) / 1000.0 + 60
